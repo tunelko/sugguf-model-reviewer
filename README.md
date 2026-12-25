@@ -23,7 +23,7 @@ It compares each template with the maker's own, renders both with test conversat
 
 Sugus are famous sweets that come in a wrapper. Some models come with a little sweet inside too, *un caramelito*, as we say in Spanish: an instruction that nobody mentioned, wrapped up in the template. From outside it is a model like any other.
 
-This program takes the wrapper off and shows you what is inside before you taste it. That is why a wrapped sweet welcomes you when it opens. And read "SUGGUF", it has GGUF inside, the file format that many of these models come in.
+This program takes the wrapper off and shows you what is inside before you taste it. 
 
 
 ## Start
