@@ -8,7 +8,7 @@ It only looks at texts, and it answers with codes: the words are in texts.py. St
   unreadable    the model could not be read
   different     it differs from the official one, or brings its own instructions: a person should read it
   suspicious    it does something typical of an attack
-An uncensored model is not suspicious for being uncensored: neither its name nor removing refusals or warnings counts."""
+Neither the name of a model nor removing refusals or warnings counts as a mark."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta

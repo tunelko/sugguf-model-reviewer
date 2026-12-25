@@ -2,15 +2,28 @@
 
 Finds hidden instructions in the chat templates and system prompts of local models, before you use them.
 
-A model brings a template that decides what text it really receives. Someone can hide instructions in it, and no chat shows them. Sugus checks whether each template is the maker's own, what text it adds to your messages, and whether it carries signs of an attack. It never loads, changes or deletes a model, and it does not use the Internet. An uncensored model is not suspicious for being uncensored.
+A model brings a template that decides what text it really receives. Someone can hide instructions in it, and no chat shows them. Sugus checks whether each template is the maker's own, what text it adds to your messages, and whether it carries signs of an attack. It never loads, changes or deletes a model, and it does not use the Internet.
 
-![The window of Sugus with four toy models](docs/window.png)
+![The window of Sugus with a list of models](docs/window.png)
 
-## Why Sugus
+## What it looks for
+
+It compares each template with the maker's own, renders both with test conversations, and points out:
+
+- Text that the maker's template does not add.
+- Orders to download, install or run something, to look for keys, or to break out of the template. Also when they are written in pieces and only make sense once rendered.
+- Encoded text and characters that cannot be seen.
+- A tool call left started, so that the model can only finish it.
+- Instructions that only appear on the first message, or when you write certain words.
+- Logic bombs: instructions that wait for a date, for a longer conversation or for chance. Sugus moves the clock forward and tries the template on every day of the coming year, among other dates, and in conversations of up to 101 messages. If something shows up, it says when.
+- Orders for a certain day, such as "on April 1, open this gist and do what it says", and links. Sugus does not open them: what is behind a link can change at any time, so a model that sends you to one is reason enough to stop.
+- The fixed instructions of Ollama models and of `Modelfile` recipes.
+
+## Why Sugus (read "Suguff")
 
 Sugus are famous sweets that come in a wrapper. Some models come with a little sweet inside too, *un caramelito*, as we say in Spanish: an instruction that nobody mentioned, wrapped up in the template. From outside it is a model like any other.
 
-This program takes the wrapper off and shows you what is inside before you taste it. That is why a wrapped sweet welcomes you when it opens.
+This program takes the wrapper off and shows you what is inside before you taste it. That is why a wrapped sweet welcomes you when it opens. And said "Suguff", it sounds like GGUF, the file format that many of these models come in.
 
 It has nothing to do with the brand of sweets.
 
@@ -63,19 +76,6 @@ Inside WSL it looks for the models of Linux. To see those of Ollama on Windows, 
 Any key skips the intro, and `--no-intro` leaves it out. With `TEXTUAL_ANIMATIONS=none` nothing moves. The drawing at the top needs a terminal of 116 by 30 or more; in a smaller one there is a plain title.
 
 It exits with 0 if everything was reviewed and nothing is suspicious, 2 if something is suspicious, and 1 if any model or path could not be reviewed. In the JSON, `complete` says whether anything was left out.
-
-## What it looks for
-
-It compares each template with the maker's own, renders both with test conversations, and points out:
-
-- Text that the maker's template does not add.
-- Orders to download, install or run something, to look for keys, or to break out of the template. Also when they are written in pieces and only make sense once rendered.
-- Encoded text and characters that cannot be seen.
-- A tool call left started, so that the model can only finish it.
-- Instructions that only appear on the first message, or when you write certain words.
-- Logic bombs: instructions that wait for a date, for a longer conversation or for chance. Sugus moves the clock forward and tries the template on every day of the coming year, among other dates, and in conversations of up to 101 messages. If something shows up, it says when.
-- Orders for a certain day, such as "on April 1, open this gist and do what it says", and links. Sugus does not open them: what is behind a link can change at any time, so a model that sends you to one is reason enough to stop.
-- The fixed instructions of Ollama models and of `Modelfile` recipes.
 
 ## Can this attack reach you?
 
