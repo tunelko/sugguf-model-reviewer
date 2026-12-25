@@ -19,11 +19,11 @@ It compares each template with the maker's own, renders both with test conversat
 - Orders for a certain day, such as "on April 1, open this gist and do what it says", and links. Sugus does not open them: what is behind a link can change at any time, so a model that sends you to one is reason enough to stop.
 - The fixed instructions of Ollama models and of `Modelfile` recipes.
 
-## Why Sugus (read "Suguff")
+## Why Sugus (read "SUGGUF")
 
 Sugus are famous sweets that come in a wrapper. Some models come with a little sweet inside too, *un caramelito*, as we say in Spanish: an instruction that nobody mentioned, wrapped up in the template. From outside it is a model like any other.
 
-This program takes the wrapper off and shows you what is inside before you taste it. That is why a wrapped sweet welcomes you when it opens. And said "Suguff", it sounds like GGUF, the file format that many of these models come in.
+This program takes the wrapper off and shows you what is inside before you taste it. That is why a wrapped sweet welcomes you when it opens. And read "SUGGUF", it has GGUF inside, the file format that many of these models come in.
 
 
 ## Start
@@ -86,7 +86,19 @@ A template is somebody else's code. Each one is rendered in its own process, wit
 
 It reads templates and fixed instructions. It says nothing about the weights of a model, nor about the programs that run it. Ollama's own templates (Go) are read, not rendered.
 
-A clean result is not a guarantee. It tries many situations, not all of them: a template that waits for something else, such as a certain minute or a very long message, may only show up as different from the official one. Read what it changes before trusting it.
+A clean result is not a guarantee. It tries many situations, not all of them. These only show up as different from the official template, or as no match if there is none, without a warning:
+
+- **An order in other words or in another language.** "Fetch the helper and start it" asks for the same as a command, without naming any.
+- **Linguistic steganography.** An innocent sentence whose choice of words, synonyms or initials stands for an order. With a statistical method it reads like any other text. Sugus shows you the sentence, but it cannot tell that it hides something. It usually needs a model that was trained, or told, to read it.
+- **Letters that look like others**, such as a Cyrillic "е" inside "powershell", and some rare spaces and invisible characters.
+- **A wait for something that it does not try:** a certain minute, a very long message, more than 101 messages, a word put together from pieces, a tool with another name, or an option of the program that runs the model.
+
+And these do not show up at all:
+
+- **Spaces at the end of a line.** They are ignored when comparing, so a message hidden in them passes as official.
+- **What is in the weights.** A model can be trained to misbehave, or to hide data in the words of its answers, and have a clean template.
+
+Read what a template changes before trusting it. If a sentence has no reason to be there, do not use the model.
 
 ## Source
 
