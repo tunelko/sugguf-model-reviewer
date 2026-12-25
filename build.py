@@ -1,4 +1,4 @@
-"""Puts the program in a single file, sugus.pyz, that needs nothing installed and works the same on Windows and Linux.
+"""Puts the program in a single file, sugguf.pyz, that needs nothing installed and works the same on Windows and Linux.
 
   python build.py           creates or updates it
   python build.py --check   only says whether it is up to date (0) or not (1)

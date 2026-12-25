@@ -21,10 +21,11 @@ LETTERS = {
     "S": ("0037999996200", "0799976899950", "0999910037720", "0299999752000", "0002579999940", "0588200199991", "0999976799990", "0037999997300"),
     "U": ("0499600000069940", "0999900000099990", "0999900000099990", "0999900000099990", "0999900000099990", "0699930000399960", "0089999779999800", "0002699999962000"),
     "G": ("00004799999862000", "00599998789999400", "07999400000032000", "19996004666666650", "09996009999999992", "07999400000299990", "00599998789999700", "00004799999851000"),
+    "F": ("39999999994", "69998666661", "69991000000", "69996555520", "69999999940", "69991000000", "69991000000", "39960000000"),
 }
 ROWS, TALL = 6, 12  # Lines of the terminal that the drawing takes, and its points: two for each line, and two for each column.
-MIDDLE, SPACING = TALL / 2, 2  # SPACING is the points between two letters.
-MARGIN, WING, GAP = 4.5, 8.5, 0.8  # From the name to the neck of the sweet and from there to the end of the wrapper, and between two sweets. In columns.
+MIDDLE, SPACING = TALL / 2, 1  # SPACING is the points between two letters.
+MARGIN, WING, GAP = 4.0, 6.6, 0.5  # From the name to the neck of the sweet and from there to the end of the wrapper, and between two sweets. In columns.
 BLOCKS = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"  # By the parts that are lit: 1 and 2 the upper ones, 4 and 8 the lower ones.
 BACK, STEEL, LIGHT, CREAM = (17, 21, 29), (124, 140, 166), (244, 249, 255), (255, 246, 228)
 RED, GREEN, BLUE, ORANGE, YELLOW, PINK = (226, 62, 80), (52, 172, 116), (58, 134, 222), (238, 124, 44), (246, 196, 78), (240, 134, 170)
@@ -192,8 +193,8 @@ def still(scene: Scene, wide: int) -> tuple:
         down = y - MIDDLE
         edge = math.hypot(max(0.0, x - neck + 5), max(0.0, abs(down) - 0.9)) - 4.8
         colour = lit(flavour, y / TALL)
-        if x > neck - 5.5:  # The stripes of the paper, on each end.
-            colour = mixed(colour, lit(CREAM, y / TALL), eased(1.7 * math.sin((x - neck) * 2.1 + down * 0.6) - 0.1) * 0.9)
+        if x > neck - MARGIN + 0.7:  # The stripe of the paper, on each end, clear of the letters.
+            colour = mixed(colour, lit(CREAM, y / TALL), eased(1.7 * math.sin((x - neck) * 2.1 + down * 0.2) - 0.1) * 0.9)
         gloss = within(abs(y - 1.5) - 0.4) * within(x - neck + 6.5)
         return mixed(colour, LIGHT, gloss * 0.65), within(edge)
     picture.paint(0, neck + 1, body)

@@ -1,4 +1,4 @@
-"""The program run for real, on toy models in a temporary folder. With SUGUS=sugus.pyz, the single file made by build.py."""
+"""The program run for real, on toy models in a temporary folder. With SUGGUF=sugguf.pyz, the single file made by build.py."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -20,7 +20,7 @@ SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE))
 import build
 
-PROGRAM = Path(os.environ.get("SUGUS") or SOURCE / "sugus.py").resolve()
+PROGRAM = Path(os.environ.get("SUGGUF") or SOURCE / "sugguf.py").resolve()
 PACKED = PROGRAM.suffix == ".pyz"
 HOME = PROGRAM if PACKED else SOURCE
 sys.path.insert(0, str(HOME))

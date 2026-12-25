@@ -1,4 +1,4 @@
-/* The window of Sugus. */
+/* The window of SUGGUF. */
 Screen { background: #11151d; color: #d8dee9; }
 * { scrollbar-color: #394960; scrollbar-color-hover: #526480; scrollbar-color-active: #a8d6ff; scrollbar-background: #11151d;
     scrollbar-background-hover: #11151d; scrollbar-background-active: #11151d; }
