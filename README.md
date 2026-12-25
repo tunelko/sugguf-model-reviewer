@@ -25,7 +25,6 @@ Sugus are famous sweets that come in a wrapper. Some models come with a little s
 
 This program takes the wrapper off and shows you what is inside before you taste it. That is why a wrapped sweet welcomes you when it opens. And said "Suguff", it sounds like GGUF, the file format that many of these models come in.
 
-It has nothing to do with the brand of sweets.
 
 ## Start
 
@@ -45,7 +44,7 @@ python -m pip install -r requirements.txt
 python sugus.py
 ```
 
-On Linux, in a virtual environment, since many systems do not let pip touch their own Python (`externally-managed-environment`):
+On Linux, in a virtual environment: 
 
 ```
 python3 -m venv .venv
@@ -66,16 +65,6 @@ python sugus.py --text            writes the result as text; --full adds every t
 python sugus.py --json FILE       saves the result for other programs; - writes it
 python sugus.py --lang es         in Spanish
 ```
-
-In the window: arrows choose a model, Enter moves to its text, Tab goes on, R scans again, F shows where it looks and adds a folder or a file, E exports and Q leaves. The mouse works too.
-
-F lists every place it looks in, with how many models there are in each, and adds or removes your own folders or single files. They are kept in `%APPDATA%\Sugus\folders.json` on Windows and in `~/.config/sugus/folders.json` elsewhere, and are also used by `--text` and `--json`. When a PATH is given, only that path is reviewed. In a folder that you give or add, loose chat templates (`.jinja`, `.gotmpl`) are reviewed too. Removing one only takes it off the list.
-
-Inside WSL it looks for the models of Linux. To see those of Ollama on Windows, add `/mnt/c/Users/YOUR-USER/.ollama/models` with F.
-
-Any key skips the intro, and `--no-intro` leaves it out. With `TEXTUAL_ANIMATIONS=none` nothing moves. The drawing at the top needs a terminal of 116 by 30 or more; in a smaller one there is a plain title.
-
-It exits with 0 if everything was reviewed and nothing is suspicious, 2 if something is suspicious, and 1 if any model or path could not be reviewed. In the JSON, `complete` says whether anything was left out.
 
 ## Can this attack reach you?
 
