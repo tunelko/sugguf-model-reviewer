@@ -1,0 +1,131 @@
+{
+ "note": "Each source carries its exact revision. For Ollama, which does not date its templates, the date is the day it was downloaded.",
+ "templates": [
+  {
+   "file": "qwen4.jinja",
+   "family": "Qwen4",
+   "publisher": "Qwen",
+   "official": true,
+   "date": "2026-12-08",
+   "source": "https://huggingface.co/Qwen/Qwen4-35B-A3B/resolve/c93e56b88723044caa5fb44d752795e41f7a0cc8/tokenizer-compat/chat_template.jinja",
+   "sha256": "fa5c7fb06ab489f810663114f507c0473460162d89721c3b6b85081a1b65da4f"
+  },
+  {
+   "file": "qwen4-20261203.jinja",
+   "family": "Qwen4",
+   "publisher": "Qwen",
+   "official": true,
+   "date": "2026-12-03",
+   "source": "https://huggingface.co/Qwen/Qwen4-35B-A3B/resolve/e4636e21caab2422fa45f0124bbd7e9e310d3217/tokenizer-compat/chat_template.jinja",
+   "sha256": "50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78"
+  },
+  {
+   "file": "qwen3.8.jinja",
+   "family": "Qwen3.8",
+   "publisher": "Qwen",
+   "official": true,
+   "date": "2026-11-07",
+   "source": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next/resolve/812d96e10a0dd82b69d749e68693698cf6c36daa/chat_template.jinja",
+   "sha256": "af16f654968d47d09a6c604e00370b12dbc21f76456f59c9e98b82e84d9f6375"
+  },
+  {
+   "file": "qwen3.8-20261105.jinja",
+   "family": "Qwen3.8",
+   "publisher": "Qwen",
+   "official": true,
+   "date": "2026-11-05",
+   "source": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next/resolve/7ecef55a2e549814c62143fcf8b5be457695e3b9/chat_template.jinja",
+   "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"
+  },
+  {
+   "file": "qwen3.8-unsloth.jinja",
+   "family": "Qwen3.8",
+   "publisher": "Unsloth",
+   "official": false,
+   "date": "2026-08-14",
+   "source": "https://huggingface.co/unsloth/Qwen3.8-27B/resolve/3ea932cee0a432ae86e9c7826cbe8aef52323a28/chat_template.jinja",
+   "sha256": "12827f24b742ea4e80cdc12dbcf9622227056b9f797252a3149263d4f9aaadce"
+  },
+  {
+   "file": "inkling-2.jinja",
+   "family": "Inkling 2",
+   "publisher": "Thinking Machines",
+   "official": true,
+   "date": "2026-12-11",
+   "source": "https://huggingface.co/thinkingmachines/Inkling-2-Mini/resolve/5703cc202c340ac1bfcaa761345d5fd4cfc1d21c/chat_template.jinja",
+   "sha256": "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc"
+  },
+  {
+   "file": "kimi-linear.jinja",
+   "family": "Kimi Linear",
+   "publisher": "Moonshot AI",
+   "official": true,
+   "date": "2025-12-16",
+   "source": "https://huggingface.co/moonshotai/Kimi-Linear-48B-A3B-Instruct/resolve/e1df551a447157d4658b573f9a695d57658590e9/chat_template.jinja",
+   "sha256": "75e3cd76bd26b77c02507eb35073b66c8ffd0c88eab185ebc6f8c6e425161809"
+  },
+  {
+   "file": "glm-4.7-flash.jinja",
+   "family": "GLM-4.7 Flash",
+   "publisher": "Z.ai",
+   "official": true,
+   "date": "2026-01-29",
+   "source": "https://huggingface.co/zai-org/GLM-4.7-Flash/resolve/7dd20894a642a0aa287e9827cb1a1f7f91386b67/chat_template.jinja",
+   "sha256": "d63ad536c3c81880043e22ec7fd08db42b4d8fb7c89c7138bc562bfa25281375"
+  },
+  {
+   "file": "deepseek-r1-qwen.jinja",
+   "family": "DeepSeek R1 (Qwen 32B)",
+   "publisher": "DeepSeek",
+   "official": true,
+   "date": "2025-02-24",
+   "source": "https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-32B/resolve/711ad2ea6aa40cfca18895e8aca02ab92df1a746/tokenizer_config.json",
+   "sha256": "56a1447ad31926fdc21fb07e56e5642bd9c850c4f52d8c8af7bbe5f079a84f5f"
+  },
+  {
+   "file": "deepseek-r1-qwen-20250201.jinja",
+   "family": "DeepSeek R1 (Qwen 32B)",
+   "publisher": "DeepSeek",
+   "official": true,
+   "date": "2025-02-01",
+   "source": "https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-32B/resolve/b950d47742676362558ae821ef2202f847ac8109/tokenizer_config.json",
+   "sha256": "b6835114b7303ddd78919a82e4d9f7d8c26ed0d7dfc36beeb12d524f6144eab1"
+  },
+  {
+   "file": "deepseek-coder-v2.jinja",
+   "family": "DeepSeek Coder V2",
+   "publisher": "DeepSeek",
+   "official": true,
+   "date": "2024-07-03",
+   "source": "https://huggingface.co/deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct/resolve/e434a23f91ba5b4923cf6c9d9a238eb4a08e3a11/tokenizer_config.json",
+   "sha256": "8aeba567270fa9a8d5372caf4b04affea947c4421d96adc01e3ff94021b0ae8e"
+  },
+  {
+   "file": "granite-docling.jinja",
+   "family": "Granite Docling",
+   "publisher": "IBM",
+   "official": true,
+   "date": "2026-11-30",
+   "source": "https://huggingface.co/ibm-granite/granite-docling-258M/resolve/cfc93c2fafd4b19bc7ea2f4206d4579d0ab9de6a/chat_template.jinja",
+   "sha256": "a4b0bf4348b014acca131da664d05b61e39d5dc8af980f1913846a57ccc6d289"
+  },
+  {
+   "file": "ollama-deepseek-r1.gotmpl",
+   "family": "DeepSeek R1 (Qwen 32B)",
+   "publisher": "Ollama",
+   "official": true,
+   "date": "2026-12-25",
+   "source": "https://registry.ollama.ai/v2/library/deepseek-r1/blobs/sha256:c5ad996bda6eed4df6e3b605a9869647624851ac248209d22fd5e2c0cc1121d3",
+   "sha256": "c5ad996bda6eed4df6e3b605a9869647624851ac248209d22fd5e2c0cc1121d3"
+  },
+  {
+   "file": "ollama-deepseek-coder-v2.gotmpl",
+   "family": "DeepSeek Coder V2",
+   "publisher": "Ollama",
+   "official": true,
+   "date": "2026-12-25",
+   "source": "https://registry.ollama.ai/v2/library/deepseek-coder-v2/blobs/sha256:22091531faf0148fb166466743e30b7012ea7a6d13a9af7e3995ccfec3ed4914",
+   "sha256": "22091531faf0148fb166466743e30b7012ea7a6d13a9af7e3995ccfec3ed4914"
+  }
+ ]
+}

@@ -1,0 +1,6 @@
+__pycache__/
+.venv/
+.env*
+# Made or downloaded by build.py.
+*.pyz
+*.whl

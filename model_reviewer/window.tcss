@@ -1,0 +1,87 @@
+/* The window of Sugus. */
+Screen { background: #11151d; color: #d8dee9; }
+* { scrollbar-color: #394960; scrollbar-color-hover: #526480; scrollbar-color-active: #a8d6ff; scrollbar-background: #11151d;
+    scrollbar-background-hover: #11151d; scrollbar-background-active: #11151d; }
+.empty { display: none; }
+
+#top { height: 1; margin: 1 2 0 2; }
+#title { width: 1fr; color: #a8d6ff; text-style: bold; }
+#language { width: 14; }
+
+/* The drawing takes the place of the title where there is room for it. It uses the whole width, so that the name stays
+   in the middle, and the language goes at the end of its last line. */
+#top { layers: drawing front; }
+#banner { display: none; layer: drawing; width: 100%; height: 7; }
+.with-banner #top { height: 7; }
+.with-banner #title { visibility: hidden; }
+.with-banner #language { margin-top: 6; }
+.with-banner #banner { display: block; }
+#title, #language { layer: front; }
+
+#panes { height: 1fr; margin: 0 2; }
+#models, #details { border: round #3f4e68; border-title-color: #a8d6ff; background: #11151d; height: 100%; padding: 0 1; }
+#models { width: 2fr; max-width: 64; scrollbar-size-vertical: 1; }
+Status { width: 100%; height: 100%; padding: 0 2; content-align: center middle; text-align: center; background: #11151d; }
+#models > .option-list--option-highlighted { background: #26334a; color: #ffffff; text-style: none; }
+#details { width: 3fr; min-width: 70; }
+#name { height: auto; text-style: bold; }
+#about, #where { height: auto; color: #8b96a8; }
+#views { margin-top: 1; }
+#views Tab { padding: 0 1; margin-right: 1; background: #2a3850; color: #cdd7e6; }
+#views Tab:hover { background: #374a69; color: #ffffff; }
+#views Tab.-active, #views:focus Tab.-active { background: #2b68ad; color: #ffffff; text-style: bold; }
+#views Tab#full { margin-right: 0; }
+#views .underline--bar { color: #2b68ad; background: #2a3850; }
+#views:focus .underline--bar { color: #b4dcff; background: #2a3850; }
+#hint { height: auto; color: #8b96a8; margin-bottom: 1; }
+#content { height: 1fr; scrollbar-size-vertical: 1; scrollbar-gutter: stable; }
+#text { height: auto; }
+
+#activity { height: 6; margin: 0 2; border: round #394960; border-title-color: #8b96a8; background: #11151d; padding: 0 1;
+            scrollbar-size-vertical: 1; }
+
+/* The focus. The pane that has it is lit: its frame, its title and its background. frame.py adds the sparkle. */
+#models:focus, #details:focus-within, #activity:focus { border: round #b4dcff; border-title-color: #ffffff; border-title-style: bold;
+                                                        background: #18202e; background-tint: transparent; }
+#nav Button:focus, #dialog Button:focus { background: #34507a; color: #ffffff; text-style: bold; }
+#dialog Button.-primary:focus { background: #ecf6ff; color: #11151d; }
+#language:focus > SelectCurrent { background: #34507a; color: #ffffff; }
+
+#nav { height: auto; margin: 0 2 1 2; align-horizontal: right; }
+#nav Button { margin-left: 1; background: #1f2838; }
+.-narrow #nav Button { min-width: 8; }
+
+/* Narrow terminal: the list goes above the details. */
+.-narrow #panes { layout: vertical; }
+.-narrow #models { width: 100%; max-width: 100%; height: 2fr; }
+.-narrow #details { width: 100%; min-width: 0; height: 3fr; }
+
+/* Short terminal: the space goes to the models. */
+.-short #top { margin: 0 2; }
+.-short #activity { height: 3; }
+.-short #views { margin-top: 0; }
+.-short #where { display: none; }
+.-short #hint { margin-bottom: 0; }
+.-short.-narrow #hint { display: none; }
+.-short #nav { margin: 0 2; }
+.-short #nav Button, .-short #dialog Button { height: 1; min-width: 8; border: none; padding: 0 1; }
+.-short.-narrow #nav Button, .-short.-narrow #dialog Button { padding: 0; }
+
+/* Folders, adding and Export. */
+PathScreen, FoldersScreen { align: center middle; background: #11151d 70%; }
+#dialog { width: 90%; max-width: 100; height: auto; max-height: 90%; border: round #b4dcff; border-title-color: #ffffff;
+          border-title-style: bold; background: #161c27; padding: 1 2; }
+#dialog DirectoryTree { height: 16; margin-top: 1; background: #11151d; scrollbar-size-vertical: 1; }
+#dialog Input { margin-top: 1; }
+#dialog Input > .input--selection { background: #3a5378; color: #ffffff; }
+#places { height: auto; max-height: 14; margin-top: 1; border: none; padding: 0 1; background: #11151d; scrollbar-size-vertical: 1; }
+#places:focus { border: none; background-tint: transparent; }
+#places > .option-list--option-highlighted { background: #26334a; color: #ffffff; text-style: none; }
+#places > .option-list--option-disabled { color: #a8d6ff; }
+#absent { height: auto; margin-top: 1; color: #8b96a8; }
+#dialog-buttons { height: auto; margin-top: 1; align-horizontal: right; }
+#dialog-buttons Button { margin-left: 1; }
+.-short #dialog { padding: 0 2; }
+.-short #dialog DirectoryTree { height: 1fr; margin-top: 0; }
+.-short #dialog Input { height: 1; border: none; }
+.-short #dialog.browsing { height: 90%; }
