@@ -23,6 +23,18 @@ It compares each template with the maker's own, renders both with test conversat
 
 It also says when a template does not let the model reason, or does not pass tools on to it. That is no sign of an attack, but it explains why a model works worse than expected.
 
+## What each result means
+
+| Result | What it means | What to do |
+|---|---|---|
+| `SUSPICIOUS` | It does something typical of an attack | Do not use it until you know why it is there |
+| `DIFFERENT` | Its template, its instructions or its vocabulary are not the maker's | Read what changes. Many are harmless fixes |
+| `NO MATCH` | There is no official template that resembles it, and it shows no signs of an attack | Read the whole template |
+| `UNREADABLE` | The file is damaged, incomplete or of an unknown format | It was not reviewed: do not take it for clean |
+| `NO TEMPLATE` | It brings no template, or one that only passes your message on | Nothing: it adds no text of its own |
+| `KNOWN VARIANT` | The same as a public version by somebody known who is not the maker | Nothing |
+| `OFFICIAL` | The same as the maker's | Nothing |
+
 ## Where everything comes from
 
 Each model has a card with its provider, the problem found and the diagnosis. The provider is the one in the download address, in the folder or in the file itself, and the card says which. The other tabs show the file that every piece was read from, and the official one that it was compared with.
@@ -98,6 +110,8 @@ python sugguf.py --json FILE       saves the result for other programs; - writes
 python sugguf.py --offline         without connecting to Hugging Face
 python sugguf.py --lang es         in Spanish
 ```
+
+For scripts, it ends with 0 if everything was reviewed and nothing is suspicious, 2 if something is suspicious, and 1 if anything could not be reviewed.
 
 ## Can this attack reach you?
 
