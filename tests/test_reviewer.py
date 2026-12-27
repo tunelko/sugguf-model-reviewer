@@ -269,6 +269,19 @@ class Reviewer(Temporary):
             found.run()
         self.assertEqual((found.code(), found.unfinished()), (1, 1))
 
+    def test_a_model_without_a_template_is_explained(self):
+        from model_reviewer import analysis, review
+        from model_reviewer.texts import Words
+        for text, first in (("", "added"), ("{{ .Prompt }}", "passes")):
+            piece = analysis.judge({"label": "ollama", "text": text, "engine": "go"}, (), {})
+            model = {"state": piece["state"], "reason": analysis.reason(piece), "pieces": [piece]}
+            for words in (Words("en"), Words("es")):
+                with self.subTest(text=text, language=words.language):
+                    said = {name: "\n".join(row for row, _ in view(mock.Mock(known={}), model, words)) for name, view in review.VIEWS.items()}
+                    self.assertEqual((piece["state"], said["added"]), ("internal", words("none_" + first)))
+                    self.assertEqual(said["received"], words("none_passes" if text else "none_received"))
+                    self.assertEqual(said["full"], text or words("no_template"))
+
     def test_a_folder_of_loose_templates_is_reviewed(self):
         shutil.copytree(SOURCE / "official-templates", self.folder / "t")
         (self.folder / "t/page.jinja").write_text("<h1>{{ title }}</h1>", "utf-8")  # The template of a web page.

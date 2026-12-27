@@ -296,9 +296,9 @@ class Window(App):
         for name, text in (("#about", about), ("#where", where)):
             self.query_one(name, Static).update(text)
             self.query_one(name).set_class(not text, "empty")
-        self.query_one("#hint", Static).update(words("hint_" + view))
+        self.query_one("#hint", Static).update("" if model and model["state"] == "internal" else words("hint_" + view))
         for name in ("#views", "#hint"):
-            self.query_one(name).set_class(not model, "empty")
+            self.query_one(name).set_class(not model or name == "#hint" and model["state"] == "internal", "empty")
         width = self.query_one("#content").scrollable_content_region.width
         self.query_one("#text", Static).update(Text("\n").join(
             Text(folded(self.console, text, style, width), STYLES.get(style, "")) for text, style in rows))

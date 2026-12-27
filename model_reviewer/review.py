@@ -134,6 +134,11 @@ def _views(model: dict, words: Words, draw) -> list[tuple[str, str]]:
     return rows or [(words.reason(model), "dim")]
 
 
+def _without(piece: dict, words: Words, view: str) -> list[tuple[str, str]]:
+    """What a view says of a model without a template of its own. Ollama can store one that only passes the message on."""
+    return [(line, "") for line in words("none_passes" if piece["text"].strip() else "none_" + view).split("\n")]
+
+
 def _text(text: str, words: Words, style: str = "") -> list[tuple[str, str]]:
     shown = [(line, style) for line in safe(text[:MAX_SHOWN]).split("\n")]
     return shown + [(words("cut"), "dim")] * (len(text) > MAX_SHOWN)
@@ -144,8 +149,10 @@ def added(review: Review, model: dict, words: Words) -> list[tuple[str, str]]:
     def draw(piece: dict) -> list[tuple[str, str]]:
         rows, places = [], {}
         reference = review.known.get(piece["reference"])
+        if piece["state"] == "internal":
+            return _without(piece, words, "added")
         if piece["state"] in analysis.FINE:
-            return [(words("same_as", reference=words.reference(reference)), "good") if reference else (words("no_template"), "dim")]
+            return [(words("same_as", reference=words.reference(reference)), "good")]
         for signal in piece["signals"]:  # Several signs on the same line: the line is shown once.
             places.setdefault((signal["line"], signal["text"]), []).append(words("signal_" + signal["code"]))
         if places:
@@ -170,7 +177,7 @@ def changes(review: Review, model: dict, words: Words) -> list[tuple[str, str]]:
     def draw(piece: dict) -> list[tuple[str, str]]:
         reference = review.known.get(piece["reference"])
         if piece["state"] == "internal":
-            return [(words("no_template"), "dim")]
+            return _without(piece, words, "changes")
         if piece["engine"] == "text":
             return [(words("fixed_text"), "dim")]
         if not reference:
@@ -192,7 +199,7 @@ def received(review: Review, model: dict, words: Words) -> list[tuple[str, str]]
         if piece["engine"] == "text":
             return [(words("fixed_text"), "dim"), *_text(piece["text"], words, "mark")]
         if piece["state"] == "internal":
-            return [(words("reason_internal"), "dim")]
+            return _without(piece, words, "received")
         if piece["engine"] == "go":
             return [(words("not_rendered_go"), "dim")]
         rows = []
