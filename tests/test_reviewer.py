@@ -888,12 +888,8 @@ class TheWindow(Temporary):
 
     def test_each_run_has_a_scene_at_random(self):
         self.assertEqual({Window([], False, True, "en").scene for _ in range(150)}, set(banner.SCENES))
-        drawings = {scene.key: banner.drawn(scene, 112, 0, 0).plain for scene in banner.SCENES}
-        self.assertEqual(len(set(drawings.values())), len(banner.SCENES))
-        self.assertEqual([key for key, drawing in drawings.items() if "●" in drawing], ["turing"])
-        for scene in banner.SCENES:
-            self.assertIn((len(scene.figure), len({len(row) for row in scene.figure})), ((0, 0), (banner.TALL, 1)), scene.key)
-            self.assertEqual(len(banner.placed(scene, 112)), 2, scene.key)  # Its two sweets fit in the narrowest one.
+        drawings = {str(banner.sketch(scene, 112, 0, 0)) for scene in banner.SCENES}
+        self.assertEqual(len(drawings), len(banner.SCENES))  # Each one has its colour.
 
     def test_the_drawing_is_centred_and_ends_its_turn_as_it_began(self):
         for wide in (112, 113, 200):
@@ -901,7 +897,8 @@ class TheWindow(Temporary):
             self.assertEqual([len(row) for row in rows], [wide] * banner.ROWS)
             for row in rows:
                 drawn = [mark != " " for mark in row]
-                self.assertEqual(drawn[:wide // 2 - 26], drawn[::-1][:wide // 2 - 26])  # All but the name.
+                self.assertEqual(drawn, drawn[::-1])
+                self.assertFalse(any(drawn[:wide // 2 - int(banner.sizes()[1]) - 2]))  # There is only the sweet.
             letters = [column for (column, _row), (_mark, colour, _behind) in banner.sketch(banner.SCENES[0], wide, 0, 0).items() if colour == banner.CREAM]
             self.assertGreater(len(letters), 40)
             self.assertLessEqual(abs(min(letters) - (wide - 1 - max(letters))), 1)
