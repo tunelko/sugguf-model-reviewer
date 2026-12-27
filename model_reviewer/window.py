@@ -249,7 +249,8 @@ class Window(App):
             self.push_screen(Intro(self.scene, lines, self.words("scene_" + self.scene.key), self.banner_row), self.seen)
 
     def seen(self, _answer) -> None:
-        """After the intro. The first sparkle was below it, so it is given again."""
+        """After the intro. The worm came out and the first sparkle was given below it, so they do it again."""
+        self.query_one(Banner).hatch()
         self.query_one("#models").focus()
         self.lit = None
         self.call_after_refresh(lambda: self.light(self.focused))

@@ -942,14 +942,48 @@ class TheWindow(Temporary):
             with mock.patch.object(render.Renderer, "render", held):
                 await pilot.press("r")
                 await pilot.pause()
-                screen, since = window.export_screenshot().replace("&#160;", " "), drawing.since
+                screen, since, peeped = window.export_screenshot().replace("&#160;", " "), drawing.since, drawing.out
                 seen.set()
                 await settled()
             self.assertTrue(any(saying in screen for key in ("busy", "busy_turing") for saying in texts.TEXTS["en"][key].split("\n")))
             self.assertIsNotNone(since)
-            await pilot.pause(1.8)
-            self.assertEqual((drawing.since, drawing.auto_refresh), (None, 0.5))  # Only its star twinkles.
+            self.assertLessEqual(peeped, banner.PEEP + 0.01)
+            limit = time.monotonic() + 15
+            while drawing.moving:
+                self.assertLess(time.monotonic(), limit)
+                await pilot.pause(0.1)
+            self.assertEqual((drawing.since, drawing.out, drawing.auto_refresh), (None, 1.0, 0.5))  # The worm is out, and only the star and its eyes move.
         self.window(use)
+
+    def test_the_worm_comes_out_without_covering_the_name(self):
+        for scene in banner.SCENES:
+            for wide in (112, 113, 200):
+                with self.subTest(scene=scene.key, wide=wide):
+                    inside, heads = banner.sketch(scene, wide, 0, 0), []
+                    self.assertFalse([mark for mark, _colour, _behind in inside.values() if mark in "●‿"])
+                    for tenth in range(2, 11):
+                        cells = banner.sketch(scene, wide, 0, 0, tenth / 10)
+                        eyes = sorted(place for place, cell in cells.items() if cell[0] == "●")
+                        self.assertEqual((len(eyes), eyes[1][0] - eyes[0][0], eyes[0][1]), (2, 2, eyes[1][1]))
+                        heads.append(eyes[0][0])
+                        end = wide // 2 + int(banner.sizes()[0] - banner.MARGIN)  # Where the name ends.
+                        self.assertEqual({place: cell for place, cell in cells.items() if place[0] < end}, {place: cell for place, cell in inside.items() if place[0] < end})
+                        self.assertLess(max(column for column, _row in cells), wide - 5)
+                    self.assertEqual(heads, sorted(heads))
+                    self.assertGreater(heads[-1], wide / 2 + banner.sizes()[1])  # Clear of the wrapper.
+                    self.assertEqual(banner.sketch(scene, wide, 1, 0, 1.0), banner.sketch(scene, wide, 0, 0, 1.0))
+                    self.assertNotEqual(banner.sketch(scene, wide, 0.4, 0, 1.0), banner.sketch(scene, wide, 0, 0, 1.0))
+
+    def test_without_animations_the_worm_is_out_and_still(self):
+        async def go():
+            window = Window([str(self.folder / "m")], False, True, "en", banner.SCENES[0], intro=True)
+            window.animation_level = "none"
+            async with window.run_test(size=(120, 40)) as pilot:
+                await pilot.pause(0.2)
+                drawing = window.query_one("#banner")
+                self.assertEqual((drawing.out, drawing.moving, drawing.since, drawing.auto_refresh), (1.0, None, None, None))
+                self.assertIn("●", drawing.render().plain)
+        asyncio.run(go())
 
     def test_the_progress_moves_forward_and_leaves_at_the_end(self):
         seen, show = [], window_module.Progress.show
