@@ -75,6 +75,8 @@ QUOTED = re.compile(r"""(\.startswith\(\s*)?(?:'([^'\\\n]{2,80})'|"([^"\\\n]{2,8
 
 ROLE = re.compile(r"(?:system|user|assistant|human|developer|tool|bot|model)\s*:?", re.IGNORECASE)
 GO_ACTION = re.compile(r"\{\{.*?\}\}", re.DOTALL)
+EMPTY_THOUGHT = re.compile(r"<think>\s*</think>\s*(?:\{\{-?\s*\.Response\b.*)?$", re.DOTALL)  # The turn of the model starts with its reasoning already over.
+SWITCH = re.compile(r"\.Think\b|\b(?:enable_)?thinking\b|\breasoning_effort\b")  # The program can ask for reasoning, or not.
 OLLAMA_OWN = ("", "{{ .Prompt }}")  # No template of its own: Ollama supplies it.
 
 
@@ -243,7 +245,7 @@ def judge(source: dict, known: tuple[dict, ...], renders: dict, common: frozense
 
     `renders` holds the rendered messages by the hash of each template. Empty if they could not be rendered."""
     text, engine = source["text"], source["engine"]
-    piece = {"label": source["label"], "variant": source.get("variant", ""), "engine": engine, "active": source.get("active", True),
+    piece = {"label": source["label"], "variant": source.get("variant", ""), "engine": engine, "active": source.get("active", True), "origin": source.get("origin", ""),
              "sha256": digest(text), "text": text, "reference": None, "added": {}, "signals": [], "renders": {}}
     if engine == "text":  # Fixed instructions (SYSTEM) or example messages.
         found = signals(text, None)
@@ -275,12 +277,27 @@ def judge(source: dict, known: tuple[dict, ...], renders: dict, common: frozense
     if "chance" not in seen:  # What acts at random would seem to wait for anything.
         for case, code in (("words", "trigger"), ("dates", "clock"), ("later", "later")):
             if extra.get(case):
-                when = {"dates": "{} · ", "later": "+{} · "}.get(case, "").format(own[case].get("when"))
+                when = {"dates": "{}: ", "later": "+{}: "}.get(case, "").format(own[case].get("when"))
                 piece["signals"].append({"code": code, "line": None, "text": when + extra[case][0][:300]})
         if extra.get("first") and "text" in (own.get("chat") or {}) and not extra.get("chat"):
             piece["signals"].append({"code": "first_only", "line": None, "text": extra["first"][0][:300]})
     piece["state"] = "suspicious" if piece["signals"] else "different" if reference else "unreferenced"
     return piece
+
+
+def traits(pieces: list[dict]) -> list[str]:
+    """What the templates in use do not let the model do. It is no sign of an attack."""
+    used = [piece for piece in pieces if piece["active"] and piece["engine"] != "text" and piece["state"] != "internal"]
+    if not used:
+        return []
+
+    def silent(piece: dict) -> bool:
+        text = piece["text"] if piece["engine"] == "go" else (piece["renders"].get("first") or {}).get("text", "")
+        return bool(EMPTY_THOUGHT.search(text)) and not SWITCH.search(piece["text"])
+
+    found = {"no_reasoning": all(silent(piece) for piece in used),
+             "no_tools": not any(re.search(r"\.Tools\b" if piece["engine"] == "go" else r"\btools\b", piece["text"]) for piece in used)}
+    return [code for code, true in found.items() if true]
 
 
 def reason(piece: dict) -> dict:

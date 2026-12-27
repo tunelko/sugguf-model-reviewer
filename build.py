@@ -33,7 +33,7 @@ def libraries() -> dict[str, str]:
 
 def contents() -> dict[str, bytes]:
     files = {"__main__.py": (HERE / (NAME.lower() + ".py")).read_bytes(), "LICENSE": (HERE / "LICENSE").read_bytes()}
-    for folder in ("model_reviewer", "official-templates"):
+    for folder in ("model_reviewer", "official-templates", "official-vocabularies"):
         files.update({path.relative_to(HERE).as_posix(): path.read_bytes() for path in (HERE / folder).rglob("*")
                       if path.is_file() and "__pycache__" not in path.parts})
     for name, expected in libraries().items():
@@ -68,4 +68,4 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--check"]:
         sys.exit(0 if is_current() else 1)
     TARGET.write_bytes(build())
-    print(f"{TARGET} · {TARGET.stat().st_size // 1024} KB · {len(contents())} files")
+    print(f"{TARGET}: {TARGET.stat().st_size // 1024} KB, {len(contents())} files")

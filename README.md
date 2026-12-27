@@ -18,6 +18,26 @@ It compares each template with the maker's own, renders both with test conversat
 - Logic bombs: instructions that wait for a date, for a longer conversation or for chance. SUGGUF moves the clock forward and tries the template on every day of the coming year, among other dates, and in conversations of up to 101 messages. If something shows up, it says when.
 - Orders for a certain day, such as "on April 1, open this gist and do what it says", and links. SUGGUF does not open them: what is behind a link can change at any time, so a model that sends you to one is reason enough to stop.
 - The fixed instructions of Ollama models and of `Modelfile` recipes.
+- A changed vocabulary: the table that turns the numbers of the model into text. With one entry changed, the model writes `github` and you read `githud`. It is compared entry by entry with the one the maker published.
+- What comes with a model and changes it or runs with it: adapters (LoRA), Python code, files in pickle format, and orders to load code from another repository. It tells you that they are there; it does not review them.
+
+It also says when a template does not let the model reason, or does not pass tools on to it. That is no sign of an attack, but it explains why a model works worse than expected.
+
+## Where everything comes from
+
+Each model has a card with its provider, the problem found and the diagnosis. The provider is the one in the download address, in the folder or in the file itself, and the card says which. The other tabs show the file that every piece was read from, and the official one that it was compared with.
+
+| Program | Where it looks | What it reads |
+|---|---|---|
+| Ollama | Its models folder, `OLLAMA_MODELS`, and that of its Linux service | The template, the instructions and the messages of its manifest, and the header of the GGUF |
+| Strata, llama.cpp, LM Studio, GPT4All, Tintero | Their usual folders | The header of each GGUF: `tokenizer.chat_template` and `tokenizer.ggml.tokens` |
+| Basalt | `~/basalt/models` | The `tokenizer/` part of each `.basalt`, or its `meta` |
+| Hugging Face | Its cache | `chat_template.jinja`, `tokenizer_config.json`, `tokenizer.json`, `vocab.json`, `tiktoken.model` and `config.json` |
+| Any other | The folders that you add | All of the above, `Modelfile` recipes and loose templates |
+
+It works the same on Windows and on Linux. On Windows it also looks inside the Linux systems of WSL that are running. It does not start those that are stopped: it tells you.
+
+The official templates and vocabularies come from the repositories of their makers, or from the Ollama library. The address, version and hash of each one are in `official-templates/index.json` and `official-vocabularies/index.json`. `python make_vocabularies.py` downloads the vocabularies again, so that you can check them.
 
 ## Why SUGGUF (read "Sugus")
 
@@ -84,7 +104,7 @@ A template is somebody else's code. Each one is rendered in its own process, wit
 
 ## Limits
 
-It reads templates and fixed instructions. It says nothing about the weights of a model, nor about the programs that run it. Ollama's own templates (Go) are read, not rendered.
+It reads templates and fixed instructions. It says nothing about the weights of a model or the programs that run it, and each model lists what was not reviewed. Ollama's own templates (Go) are read, not rendered.
 
 A clean result is not a guarantee. It tries many situations, not all of them. These only show up as different from the official template, or as no match if there is none, without a warning:
 
@@ -97,14 +117,16 @@ And these do not show up at all:
 
 - **Spaces at the end of a line.** They are ignored when comparing, so a message hidden in them passes as official.
 - **What is in the weights.** A model can be trained to misbehave, or to hide data in the words of its answers, and have a clean template.
+- **A changed vocabulary of a family without an official one here.** The model says so, under what was not reviewed.
 
 Read what a template changes before trusting it. If a sentence has no reason to be there, do not use the model.
 
 ## Source
 
 - `sugguf.py`: the file to run.
-- `model_reviewer/`: `inventory.py` finds the models, `analysis.py` judges their templates, `render.py` renders each one in its own locked process, `review.py` joins it all, `window.py` and `window.tcss` are the window, `banner.py` the drawing at the top and the status, `cli.py` the command line, `texts.py` every word in both languages.
+- `model_reviewer/`: `inventory.py` finds the models, `analysis.py` judges their templates, `vocabulary.py` compares their vocabularies, `render.py` renders each one in its own locked process, `review.py` joins it all, `window.py` and `window.tcss` are the window, `banner.py` the drawing at the top and the status, `cli.py` the command line, `texts.py` every word in both languages.
 - `official-templates/`: the reference templates, with their source, date and hash in `index.json`.
+- `official-vocabularies/`: the reference vocabularies, also with their source, date and hash. `make_vocabularies.py` makes them.
 - `tests/`: `python tests/test_reviewer.py`.
 - `build.py`: optional. `python build.py` makes `sugguf.pyz`, a single file with everything inside, to copy to a computer without installing anything. It downloads the libraries the first time and checks them against `third_party/SHA256SUMS`.
 
@@ -119,9 +141,9 @@ Neither of them has taken part in SUGGUF.
 
 ## License
 
-SUGGUF is under the MIT license, in `LICENSE`. The files in `official-templates/` are not part of it: they belong to their makers and keep their own licenses, in `official-templates/licenses/`:
+SUGGUF is under the MIT license, in `LICENSE`. The files in `official-templates/` and `official-vocabularies/` are not part of it: they belong to their makers and keep their own licenses, in `official-templates/licenses/`:
 
-| Templates | License |
+| Templates and vocabularies | License |
 |---|---|
 | Qwen4, Qwen3.8 by Unsloth, Inkling 2, Granite Docling | Apache 2.0 |
 | Qwen3.8 | Qwen Community 1.0 |

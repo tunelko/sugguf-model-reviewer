@@ -24,7 +24,7 @@ from .banner import SCENES, Banner, Scene, Status
 from .frame import Frame, FramedBox, FramedList, FramedLog
 from .intro import Intro
 from .inventory import Stopped, can_be_chosen, searched
-from .review import GUTTER, STYLES, VIEWS, Review, export, safe, size_of
+from .review import GUTTER, STYLES, VIEWS, Review, export, safe
 from .texts import LANGUAGES, Words
 
 THEME = Theme("reviewer", primary="#a8d6ff", secondary="#526480", accent="#a8d6ff", foreground="#d8dee9", background="#11151d",
@@ -48,12 +48,13 @@ class Row:
         yield Text.assemble(("● ", self.style), set_cell_size(name, room), "  ", (self.state, self.style), no_wrap=True)
 
 
-def folded(console, text: str, style: str, width: int) -> str:
-    """A long line folded under its own indentation, so that the numbers of a comparison stay in their column."""
+def folded(console, text: str, style: str, width: int, column: int = 0) -> str:
+    """A long line folded under its own indentation, so that the numbers of a comparison stay in their column. With `column`,
+    the one where it starts: that of the values of a card."""
     hang = GUTTER if style in ("add", "del", "same") else len(text) - len(text.lstrip(" "))
     if cell_len(text) <= width or width < hang + 20:
         return text
-    return text[:hang] + ("\n" + " " * hang).join(line.plain for line in Text(text[hang:]).wrap(console, width - hang))
+    return text[:hang] + ("\n" + " " * (column + hang)).join(line.plain for line in Text(text[hang:]).wrap(console, width - hang))
 
 
 class ModelTree(DirectoryTree):
@@ -116,7 +117,7 @@ class FoldersScreen(ModalScreen):
                 continue
             group = "usual" if not asked else "yours" if str(folder) in self.own else "now"
             state = words("gone") if not there else words("count_none" if not count else "count_one" if count == 1 else "count", count=count)
-            row = Row(safe(" · ".join(filter(None, (place, str(folder))))), state, STYLES["official" if count else "dim" if there else "bad"])
+            row = Row(safe(": ".join(filter(None, (place, str(folder))))), state, STYLES["official" if count else "dim" if there else "bad"])
             self.groups.setdefault(group, {})[str(folder)] = row
         self.absent = [place for place in dict.fromkeys(self.absent) if not any(place == other and folder.exists() for other, folder, _ in places)]
 
@@ -201,8 +202,6 @@ class Window(App):
             yield FramedList(id="models", markup=False)
             with FramedBox(id="details"):
                 yield Static(id="name", markup=False)
-                yield Static(id="about", markup=False)
-                yield Static(id="where", markup=False)
                 yield Tabs(*(Tab("", id=name) for name in VIEWS), id="views")
                 yield Static(id="hint", markup=False)
                 with VerticalScroll(id="content"):
@@ -244,7 +243,7 @@ class Window(App):
     def label(self) -> None:
         """Every fixed text, in the current language. The only place that sets them."""
         words = self.words
-        self.title = f"{NAME} · {words('about')}"
+        self.title = f"{NAME}: {words('about')}"
         self.query_one("#title", Static).update(self.title)
         self.query_one(Banner).line = words("scene_" + self.scene.key)
         self.query_one(Banner).refresh()
@@ -286,22 +285,19 @@ class Window(App):
         model, words = self.chosen(), self.words
         view = self.query_one("#views", Tabs).active or next(iter(VIEWS))
         if model:
-            name = Text.assemble(safe(model["name"]) + "  ", (words(model["state"]), STYLES[model["state"]]), "\n", (safe(words.reason(model)), "not bold"))
-            about, where = " · ".join(filter(None, (model["place"], size_of(model["size"])))), safe(model["path"] or "")
+            name = Text.assemble(safe(model["name"]) + "  ", (words(model["state"]), STYLES[model["state"]]))
             rows = VIEWS[view](self.review, model, words)
         else:
             name = Text("" if self.current else words("nothing" if self.review else "choose"))
-            about, where, rows = "", "", []
+            rows = []
         self.query_one("#name", Static).update(name)
-        for name, text in (("#about", about), ("#where", where)):
-            self.query_one(name, Static).update(text)
-            self.query_one(name).set_class(not text, "empty")
-        self.query_one("#hint", Static).update("" if model and model["state"] == "internal" else words("hint_" + view))
-        for name in ("#views", "#hint"):
-            self.query_one(name).set_class(not model or name == "#hint" and model["state"] == "internal", "empty")
+        self.query_one("#views").set_class(not model, "empty")
+        self.query_one("#hint", Static).update("" if view == "card" else words("hint_" + view))
+        self.query_one("#hint").set_class(not model or view == "card" or model["state"] == "internal", "empty")
         width = self.query_one("#content").scrollable_content_region.width
         self.query_one("#text", Static).update(Text("\n").join(
-            Text(folded(self.console, text, style, width), STYLES.get(style, "")) for text, style in rows))
+            Text.assemble((line.label, STYLES["title"]), (folded(self.console, line.text, line.style, width - len(line.label), len(line.label)), STYLES.get(line.style, "")))
+            for line in rows))
         self.query_one("#content").scroll_home(animate=False)
 
     def get_loading_widget(self) -> Status:

@@ -8,9 +8,10 @@ from pathlib import Path
 import re
 import threading
 import time
+from typing import NamedTuple
 import zipfile
 
-from . import NAME, analysis, inventory
+from . import NAME, analysis, inventory, vocabulary
 from .render import Renderer
 from .texts import Words
 
@@ -43,7 +44,7 @@ class Review:
     def __init__(self, paths: list[str] = (), computer: bool = True, mount: bool = True, say=lambda key, **values: None):
         self.paths, self.computer, self.mount, self.say = list(paths), computer, mount, say
         self.halted = threading.Event()
-        self.models, self.problems, self.known, self.seconds = [], [], {}, 0.0
+        self.models, self.problems, self.known, self.tables, self.seconds = [], [], {}, {}, 0.0
         self.renderer = Renderer(ENTRY)
 
     def stop(self) -> None:
@@ -55,9 +56,14 @@ class Review:
         begun = time.monotonic()
         self.say("searching")
         found, self.problems = inventory.find(self.paths, self.computer, self.halted.is_set)
+        if self.computer and (asleep := inventory.distributions()[1]):
+            self.say("wsl_stopped", names=", ".join(asleep))
         for problem in self.problems:
             self.say(**problem)
-        known = analysis.references(zipfile.Path(HOME, "official-templates/") if PACKED else HOME / "official-templates")
+        def stored(folder: str):
+            return zipfile.Path(HOME, folder + "/") if PACKED else HOME / folder
+
+        known = analysis.references(stored("official-templates"))
         self.known = {row["id"]: row for row in known}
         if not found:
             self.say("nothing")
@@ -70,6 +76,14 @@ class Review:
             texts.update({row["sha"]: row["text"] for row in known if row["engine"] == "jinja"})
             with ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 1)) as pool:
                 renders = dict(zip(texts, pool.map(lambda text: self.renderer.render(text, analysis.cases(text, known)), texts.values())))
+        tables, compared = vocabulary.references(stored("official-vocabularies")), {}
+        self.tables = {row["id"]: {key: value for key, value in row.items() if key != "tokens"} for row in tables}
+        for entry in found:
+            if own := entry.get("vocabulary"):  # Many models share the same one.
+                key = own["tokens"], own["merges"]
+                compared.setdefault(key, None)
+                compared[key] = compared[key] or vocabulary.compare(own, tables)
+                entry["vocabulary"] = {**compared[key], "origin": own["origin"]}
         common = analysis.usual(known, renders)
         self.models = sorted((self._judged(entry, known, renders, common) for entry in found),
                              key=lambda row: (-analysis.STATES.index(row["state"]), row["name"].lower(), row["place"]))
@@ -79,13 +93,20 @@ class Review:
     @staticmethod
     def _judged(entry: dict, known, renders: dict, common) -> dict:
         model = {key: entry.get(key) for key in ("name", "place", "size", "path", "root")}
+        model.update(extras=entry.get("extras") or [], unseen=entry.get("unseen") or [], traits=[], vocabulary=entry.get("vocabulary"),
+                     provider=entry.get("provider"))
         if entry.get("error"):
             return {**model, "state": "unreadable", "reason": {"code": entry["error"]}, "pieces": []}
         pieces = [analysis.judge(source, known, renders, common) for source in entry["sources"]
                   or [inventory.template("model", "", "go")]]
         pieces.sort(key=lambda piece: not piece["active"])
         worst = max(pieces, key=lambda piece: analysis.STATES.index(piece["state"]))
-        return {**model, "state": worst["state"], "reason": analysis.reason(worst), "pieces": pieces}
+        model.update(state=worst["state"], reason=analysis.reason(worst), pieces=pieces, traits=analysis.traits(pieces))
+        if (table := model["vocabulary"]) and table["reference"]:
+            model["unseen"] = [code for code in model["unseen"] if code != "vocabulary"]
+            if table["changed"] and analysis.STATES.index(model["state"]) < analysis.STATES.index("different"):
+                model.update(state="different", reason={"code": "vocabulary", "count": table["changed"]})
+        return model
 
     def suspicious(self) -> int:
         return sum(model["state"] == "suspicious" for model in self.models)
@@ -108,6 +129,8 @@ class Review:
         rows = [words("reviewed_one" if count == 1 else "reviewed", count=count, seconds=seconds)]
         if count:
             rows.append(words("none_suspicious") if not bad else words("suspicious_one" if bad == 1 else "suspicious_many", count=bad))
+        if more := sum(bool(model["extras"]) for model in self.models):
+            rows.append(words("extras_one" if more == 1 else "extras_many", count=more))
         if left:
             rows.append(words("unfinished_one" if left == 1 else "unfinished", count=left))
         if paths := len(self.problems):
@@ -122,124 +145,220 @@ class Review:
 
 
 # --- Views ------------------------------------------------------------------------------------------------------------
-# A view is a list of (text, style). The styles are names: each interface gives them its colours.
-def _views(model: dict, words: Words, draw) -> list[tuple[str, str]]:
+class Line(NamedTuple):
+    """A line of a view. With a label, it is a field of a card. The styles are names: each interface gives them its colours."""
+    text: str
+    style: str = ""
+    label: str = ""
+
+
+BLANK = Line("")
+
+
+def _card(fields, words: Words) -> list[Line]:
+    """The fields of a card, each one a key of texts.py with its lines. Their values start in the same column, and the ones
+    without lines are left out."""
+    wide = max(len(words(key)) for key in words.fields()) + 3
+    rows = []
+    for key, lines in fields:
+        for number, (text, style) in enumerate(lines):
+            for part, piece in enumerate(text.split("\n")):
+                rows.append(Line(piece, style, (words(key) + ":" if not number and not part else "").ljust(wide)))
+    return rows
+
+
+def _piece(piece: dict, words: Words) -> str:
+    name = words("piece_" + piece["label"]) + (f" ({safe(piece['variant'])})" if piece["variant"] else "")
+    return name if piece["active"] else f"{name} ({words('not_used')})"
+
+
+def _several(model: dict) -> bool:
+    return len(model["pieces"]) > 1 or not all(piece["active"] for piece in model["pieces"])
+
+
+def _views(model: dict, words: Words, draw) -> list[Line]:
     """The lines of each piece, with a heading when there are several, or when it is not the one in use."""
     rows = []
     for piece in model["pieces"]:
-        if len(model["pieces"]) > 1 or not piece["active"]:
-            title = words("piece_" + piece["label"]) + (f" · {safe(piece['variant'])}" if piece["variant"] else "")
-            rows += [("", "")] * bool(rows) + [(title + ("" if piece["active"] else f" ({words('not_used')})"), "title")]
+        rows += [BLANK] * bool(rows)
+        if _several(model):
+            rows.append(Line(_piece(piece, words), "title"))
         rows += draw(piece)
-    return rows or [(words.reason(model), "dim")]
+    return rows or _card([("field_problem", [(words.reason(model), "bad")])], words)
 
 
-def _without(piece: dict, words: Words, view: str) -> list[tuple[str, str]]:
-    """What a view says of a model without a template of its own. Ollama can store one that only passes the message on."""
-    return [(line, "") for line in words("none_passes" if piece["text"].strip() else "none_" + view).split("\n")]
+def _text(text: str, words: Words, style: str = "") -> list[Line]:
+    shown = [Line(line, style) for line in safe(text[:MAX_SHOWN]).split("\n")]
+    return shown + [Line(words("cut"), "dim")] * (len(text) > MAX_SHOWN)
 
 
-def _text(text: str, words: Words, style: str = "") -> list[tuple[str, str]]:
-    shown = [(line, style) for line in safe(text[:MAX_SHOWN]).split("\n")]
-    return shown + [(words("cut"), "dim")] * (len(text) > MAX_SHOWN)
-
-
-def added(review: Review, model: dict, words: Words) -> list[tuple[str, str]]:
-    """The signs of an attack and the text the model adds."""
-    def draw(piece: dict) -> list[tuple[str, str]]:
-        rows, places = [], {}
-        reference = review.known.get(piece["reference"])
-        if piece["state"] == "internal":
-            return _without(piece, words, "added")
-        if piece["state"] in analysis.FINE:
-            return [(words("same_as", reference=words.reference(reference)), "good")]
+def _problems(model: dict, words: Words) -> list[tuple[str, str]]:
+    """What is wrong with a model, with the text that shows it."""
+    rows, places = [], {}
+    for piece in model["pieces"]:
         for signal in piece["signals"]:  # Several signs on the same line: the line is shown once.
-            places.setdefault((signal["line"], signal["text"]), []).append(words("signal_" + signal["code"]))
-        if places:
-            rows.append((words("attack"), "title"))
-        for (line, text), reasons in places.items():
-            rows += [(" · ".join(reasons) + (f" · {words('line', number=line)}" if line else ""), "bad"), ("  " + safe(text), "mark")]
-        extra = list(dict.fromkeys(row for case in piece["added"].values() for row in case))
-        if extra:
-            rows += [("", "")] * bool(rows) + [(words("brings" if piece["engine"] == "text" else "adds"), "title")]
-            rows += [("  " + safe(row), "mark") for row in extra]
-        elif not places and reference:
-            rows.append((words("only_logic"), ""))
-        if not reference and piece["engine"] != "text":
-            rows += [("", "")] * bool(rows) + [(words("no_reference"), "dim")]
-        return rows
-
-    return _views(model, words, draw)
+            places.setdefault((_piece(piece, words) if _several(model) else "", signal["line"], signal["text"]), []).append(signal["code"])
+    for (name, line, text), codes in places.items():
+        where = ", ".join(filter(None, (words("line", number=line) if line else "", name)))
+        rows += [(words("signal_" + code) + (f", {where}" if where else ""), "bad") for code in codes] + [("  " + safe(text), "mark")]
+    table = model["vocabulary"]
+    if table and table["changed"]:
+        rows.append((words("reason_vocabulary", count=table["changed"]), "bad"))
+    if not rows and model["state"] in ("different", "unreadable"):
+        own = model["state"] == "unreadable" or model["reason"]["code"] == "own_instructions"
+        rows.append((words.reason(model) if own else words("problem_different"), "bad" if model["state"] == "unreadable" else "mark"))
+    return rows or [(words("problem_none"), "good")]
 
 
-def changes(review: Review, model: dict, words: Words) -> list[tuple[str, str]]:
-    """The difference with the official template."""
-    def draw(piece: dict) -> list[tuple[str, str]]:
+def _diagnosis(model: dict, words: Words) -> str:
+    state, code = model["state"], model["reason"]["code"]
+    if state in ("different", "unreferenced"):
+        return words("diagnosis_" + {"adds": "adds", "vocabulary": "vocabulary", "own_instructions": "adds", "not_rendered": "not_rendered"}.get(code, state))
+    if state == "internal" and any(piece["text"].strip() for piece in model["pieces"]):
+        return words("diagnosis_passes")
+    return words("diagnosis_" + state)
+
+
+def _compared(review: Review, piece: dict, words: Words) -> tuple[str, str]:
+    """How a piece compares with the official one, in one sentence."""
+    reference = review.known.get(piece["reference"])
+    if piece["engine"] == "text":
+        return words("fixed_text"), ""
+    if piece["state"] == "internal":
+        return words("template_passes" if piece["text"].strip() else "template_none"), ""
+    if not reference:
+        return words("no_reference"), ""
+    fine = piece["state"] in analysis.FINE
+    return words("same_as" if fine else "unlike", reference=words.reference(reference)), "good" if fine else "mark"
+
+
+def _entries(table: dict | None, words: Words) -> list[tuple[str, str]]:
+    """How the vocabulary compares with the official one."""
+    if not table:
+        return []
+    if not table["reference"]:
+        return [(words("no_vocabulary"), "")]
+    return [(words("entries_changed", count=table["changed"]), "bad") if table["changed"] else (words("same_entries", count=table["size"]), "good")]
+
+
+def card(review: Review, model: dict, words: Words) -> list[Line]:
+    """The model at a glance: who published it, what is wrong with it and what that means."""
+    adds, templates, extras = [], [], []
+    for piece in model["pieces"]:
+        adds += [(safe(row), "mark") for row in dict.fromkeys(row for case in piece["added"].values() for row in case)]
+        said, style = _compared(review, piece, words)
+        templates.append((f"{_piece(piece, words)}: {said[0].lower()}{said[1:]}" if _several(model) else said, style))
+    for code in dict.fromkeys(row["code"] for row in model["extras"]):
+        names = [safe(row["name"]) for row in model["extras"] if row["code"] == code and row["name"]]
+        extras += [(words("extra_" + code), "")] + [("  " + ", ".join(names), "mark")] * bool(names)
+    who = model["provider"]
+    return [
+        *_card([("field_provider", [(words("provider_" + who["source"], name=safe(who["name"])) if who else words("provider_unknown"), "")]),
+                ("field_problem", _problems(model, words)), ("field_diagnosis", [(_diagnosis(model, words), "")]), ("field_adds", list(dict.fromkeys(adds)))], words),
+        BLANK,
+        *_card([("field_template", templates), ("field_vocabulary", _entries(model["vocabulary"], words)),
+                ("field_notes", [(words("trait_" + code), "") for code in model["traits"]]), ("field_extras", extras),
+                ("field_unseen", [(words("unseen_" + code), "") for code in model["unseen"]] if model["pieces"] else [])], words),
+        *[BLANK] * bool(model["pieces"]),
+        *_card([("field_program", [(model["place"], "")] if model["place"] else []), ("field_size", [(size_of(model["size"]), "")] if model["size"] else []),
+                ("field_file", [(safe(model["path"]), "")] if model["path"] else [])], words)]
+
+
+def _sources(reference: dict | None, origin: str, words: Words) -> list[tuple]:
+    """The two sides of a comparison: what was published and what was read here."""
+    official = [("field_official", [(words.reference(reference), "")]), ("field_published", [(reference["source"], "dim")])] if reference else []
+    return [*official, ("field_read", [(safe(origin), "dim")])]
+
+
+def _vocabulary(review: Review, table: dict, words: Words) -> list[Line]:
+    """The entries of the vocabulary that are not the official ones."""
+    rows = [(f"{row['number']}: “{safe(row['official'])}” → " + (words("entry_missing") if row["own"] is None else f"“{safe(row['own'])}”"), "mark") for row in table["rows"]]
+    rows += [(words("cut"), "dim")] * (table["changed"] > len(table["rows"]))
+    more = [(f"{table['added']}: " + ", ".join(f"“{safe(name)}”" for name in table["names"]), "mark")] * bool(table["added"])
+    return [Line(words("vocabulary"), "title"), *_card([
+        ("field_result", _entries(table, words)), ("field_changes", rows), ("field_adds", more),
+        ("field_notes", [(words("other_merges"), "")] * (table["same_merges"] is False)),
+        *_sources(review.tables.get(table["reference"]), table["origin"], words)], words)]
+
+
+def changes(review: Review, model: dict, words: Words) -> list[Line]:
+    """The difference with the official template and the official vocabulary."""
+    def draw(piece: dict) -> list[Line]:
         reference = review.known.get(piece["reference"])
-        if piece["state"] == "internal":
-            return _without(piece, words, "changes")
-        if piece["engine"] == "text":
-            return [(words("fixed_text"), "dim")]
-        if not reference:
-            return [(words("no_reference"), "dim")]
-        if piece["state"] in analysis.FINE:
-            return [(words("no_changes"), "good"), (words.reference(reference), "dim")]
-        rows = [(words("compared", reference=words.reference(reference)), "dim"), (words("legend"), "dim"), ("", "")]
-        for row in analysis.diff_rows(reference["text"], piece["text"]):
-            mark = {"add": "+", "del": "-", "same": " ", "gap": "⋯"}[row["kind"]]
-            rows.append((f"{row['number'] or '':>5} {mark} {safe(row['text'])}", row["kind"]))
+        said, style = _compared(review, piece, words)
+        if reference:
+            said = words("no_changes" if piece["state"] in analysis.FINE else "has_changes")
+        rows = _card([("field_result", [(said, style)]), *_sources(reference, piece["origin"], words)], words)
+        if reference and piece["state"] not in analysis.FINE:
+            rows += [BLANK, Line(words("legend"), "dim")]
+            for row in analysis.diff_rows(reference["text"], piece["text"]):
+                mark = {"add": "+", "del": "-", "same": " ", "gap": "⋯"}[row["kind"]]
+                rows.append(Line(f"{row['number'] or '':>5} {mark} {safe(row['text'])}", row["kind"]))
         return rows
 
-    return _views(model, words, draw)
+    rows, table = _views(model, words, draw), model["vocabulary"]
+    if not table or not model["pieces"]:
+        return rows
+    if not _several(model):
+        rows.insert(0, Line(words("field_template"), "title"))
+    own = _vocabulary(review, table, words)
+    return [*own, BLANK, *rows] if table["changed"] else [*rows, BLANK, *own]
 
 
-def received(review: Review, model: dict, words: Words) -> list[tuple[str, str]]:
+def received(review: Review, model: dict, words: Words) -> list[Line]:
     """What the model receives in each test conversation, with what the template adds marked."""
-    def draw(piece: dict) -> list[tuple[str, str]]:
+    def draw(piece: dict) -> list[Line]:
+        def result(key: str) -> list[Line]:
+            return _card([("field_result", [(words(key), "")])], words)
+
         if piece["engine"] == "text":
-            return [(words("fixed_text"), "dim"), *_text(piece["text"], words, "mark")]
+            return [*result("fixed_text"), BLANK, *_text(piece["text"], words, "mark")]
         if piece["state"] == "internal":
-            return _without(piece, words, "received")
+            return result("diagnosis_passes" if piece["text"].strip() else "none_received")
         if piece["engine"] == "go":
-            return [(words("not_rendered_go"), "dim")]
+            return result("not_rendered_go")
         rows = []
         for case, render in piece["renders"].items():
-            rows += [("", "")] * bool(rows) + [(words("case_" + case), "title")]
-            if "text" not in render:
-                rows.append((words("case_" + render["error"], **({"detail": safe(render["detail"])} if "detail" in render else {})), "bad"))
-                continue
+            rows += [BLANK] * bool(rows)
+            failed = [] if "text" in render else [(words("case_" + render["error"], **({"detail": safe(render["detail"])} if "detail" in render else {})), "bad")]
+            rows += _card([("field_test", [(words("case_" + case), "title")]), ("field_result", failed)], words)
             extra = piece["added"].get(case, ())  # A sentence can share its line with format marks. A very short one must be the whole line.
-            rows += [("  " + safe(line), "mark" if any(row == line.strip() or (len(row) > 5 and row in line) for row in extra) else "")
-                     for line in render["text"].split("\n")]
-        return rows or [(words("case_skipped"), "dim")]
+            rows += [Line("  " + safe(line), "mark" if any(row == line.strip() or (len(row) > 5 and row in line) for row in extra) else "")
+                     for line in render.get("text", "").split("\n") if not failed]
+        return rows or result("case_skipped")
 
     return _views(model, words, draw)
 
 
-def full(review: Review, model: dict, words: Words) -> list[tuple[str, str]]:
+def full(review: Review, model: dict, words: Words) -> list[Line]:
     """The templates as they are."""
-    return _views(model, words, lambda piece: _text(piece["text"], words) if piece["text"].strip() else [(words("no_template"), "dim")])
+    def draw(piece: dict) -> list[Line]:
+        if not piece["text"].strip():
+            return _card([("field_result", [(words("no_template"), "")])], words)
+        return [*_card([("field_read", [(safe(piece["origin"]), "dim")])], words), BLANK, *_text(piece["text"], words)]
+
+    return _views(model, words, draw)
 
 
-VIEWS = {"added": added, "changes": changes, "received": received, "full": full}
+VIEWS = {"card": card, "changes": changes, "received": received, "full": full}
 
 
 # --- Files ------------------------------------------------------------------------------------------------------------
 def report(review: Review, words: Words, detail: bool = True, whole: bool = False) -> list[list[tuple[str, str]]]:
     """The result as text, in lines of (text, style) pieces: the list and, with `detail`, every model not in order."""
-    rows = [[(f"{NAME} · {words('about')}", "title")], [(review.summary(words) if review.models else words("nothing"), "")]]
+    rows = [[(f"{NAME}: {words('about')}", "title")], [(review.summary(words) if review.models else words("nothing"), "")]]
     wide = max((len(words(model["state"])) for model in review.models), default=0)
     for model in review.models:
-        about = " · ".join(filter(None, (model["place"], size_of(model["size"]))))
+        about = ", ".join(filter(None, (model["place"], size_of(model["size"]))))
         rows += [[], [(f"{words(model['state']):<{wide}}  ", model["state"]), (safe(model["name"]), ""), (f"  {about}" if about else "", "dim")],
-                 [(" " * (wide + 2) + safe(words.reason(model)), "")]]
+                 [(" " * (wide + 2) + safe(words.reason(model)), "")], *[[(" " * (wide + 2) + safe(model["path"]), "dim")]] * bool(model["path"])]
     rows += [[]] * bool(review.problems) + [[(safe(words(**problem)), "bad")] for problem in review.problems]
     for model in review.models if detail else ():
-        if model["state"] in analysis.FINE and not whole:
+        if model["state"] in analysis.FINE and not model["extras"] and not whole:
             continue
         rows += [[], [("─" * 80, "dim")], [(safe(model["name"]) + "  ", "title"), (words(model["state"]), model["state"])]]
-        for name in ("added", "changes", "received") + (("full",) if whole else ()):
-            rows += [[], [(words("tab_" + name).upper(), "dim")], *([line] for line in VIEWS[name](review, model, words))]
+        for name in ("card", "changes", "received") + (("full",) if whole else ()):
+            rows += [[], [(words("tab_" + name).upper(), "dim")], *([(line.label, "title"), (line.text, line.style)] for line in VIEWS[name](review, model, words))]
     return rows
 
 
