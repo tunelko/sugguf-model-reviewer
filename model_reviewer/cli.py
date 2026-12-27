@@ -10,8 +10,8 @@ from . import __version__
 from .texts import LANGUAGES, Words
 
 ABOUT = """Reviews the chat templates of local models: whether each one is the maker's own, what text it adds to your
-messages, and whether it carries signs of an attack. It never loads, changes or deletes a model, and it does
-not connect to the Internet."""
+messages, and whether it carries signs of an attack. It never loads, changes or deletes a model. If
+it brings no official template for one, it looks for it on Hugging Face."""
 ENDING = "It exits with 0 if everything was reviewed and nothing is suspicious, 2 if something is suspicious, and 1 if anything could not be reviewed."
 
 
@@ -28,6 +28,7 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--text", action="store_true", help="write the result as text instead of opening the window")
     parser.add_argument("--full", action="store_true", help="with --text, every model in full, with its template")
     parser.add_argument("--json", metavar="FILE", help="save the result as JSON to a new file, or write it with -")
+    parser.add_argument("--offline", action="store_true", help="do not connect to Hugging Face: only compare with the official ones that it brings")
     parser.add_argument("--no-render", action="store_true", help="only read the templates, without rendering test messages")
     parser.add_argument("--lang", choices=LANGUAGES, default="en", help="language of the result (default: en)")
     parser.add_argument("--no-intro", action="store_true", help="open the window at once (any key also skips the intro)")
@@ -40,7 +41,7 @@ def main() -> int:
     computer, mount, words = not options.paths, not options.no_render, Words(options.lang)
     if not (options.text or options.full or options.json) and sys.stdin.isatty() and sys.stdout.isatty():
         from .window import Window
-        window = Window(options.paths, computer, mount, options.lang, intro=not options.no_intro)
+        window = Window(options.paths, computer, mount, options.lang, intro=not options.no_intro, online=not options.offline)
         window.run()
         return window.return_code or (window.review.code() if window.review else 1)
     from rich.console import Console
@@ -50,7 +51,7 @@ def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         if not stream.isatty():
             stream.reconfigure(encoding="utf-8", errors="replace")
-    review = Review(options.paths, computer, mount, lambda key, **values: print(safe(words(key, **values)), file=sys.stderr))
+    review = Review(options.paths, computer, mount, lambda key, **values: print(safe(words(key, **values)), file=sys.stderr), online=not options.offline)
     try:
         review.run()
         if options.json == "-":

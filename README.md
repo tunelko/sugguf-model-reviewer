@@ -2,7 +2,7 @@
 
 Finds hidden instructions in the chat templates and system prompts of local models, before you use them.
 
-A model brings a template that decides what text it really receives. Someone can hide instructions in it, and no chat shows them. SUGGUF checks whether each template is the maker's own, what text it adds to your messages, and whether it carries signs of an attack. It never loads, changes or deletes a model, and it does not use the Internet.
+A model brings a template that decides what text it really receives. Someone can hide instructions in it, and no chat shows them. SUGGUF checks whether each template is the maker's own, what text it adds to your messages, and whether it carries signs of an attack. It never loads, changes or deletes a model, and it needs no account. If it does not bring the official template of a model, it looks for it on Hugging Face by itself.
 
 ![The window of SUGGUF with a list of models](docs/window.png)
 
@@ -38,6 +38,18 @@ Each model has a card with its provider, the problem found and the diagnosis. Th
 It works the same on Windows and on Linux. On Windows it also looks inside the Linux systems of WSL that are running. It does not start those that are stopped: it tells you.
 
 The official templates and vocabularies come from the repositories of their makers, or from the Ollama library. The address, version and hash of each one are in `official-templates/index.json` and `official-vocabularies/index.json`. `python make_vocabularies.py` downloads the vocabularies again, so that you can check them.
+
+### Models that are not in its list
+
+SUGGUF brings the official templates and vocabularies of a few families. For any other model it looks on Hugging Face, without asking you for anything:
+
+1. It goes from the model to the one it was made from, until it reaches a repository of a known maker, such as Google, Meta or Mistral. The list is in `model_reviewer/hub.py`.
+2. It downloads the template and the vocabulary of that repository, never the weights, and compares them.
+3. It keeps them, in `%APPDATA%\SUGGUF\official` or `~/.config/sugguf/official`, and asks again after a week.
+
+If the maker asks for an account, as with Llama and Gemma, it compares with the public copy of Unsloth, and says so: it is a known variant, not an official one. If the model comes from somebody that is not a known maker, it does not count as official, because anybody can write where a file comes from.
+
+Hugging Face receives the name of the repository, or the public name of a model of the Ollama library, and your IP address, as when you visit its page. It never receives your files, your templates or the names of your folders. With `--offline` it does not connect.
 
 ## Why SUGGUF (read "Sugus")
 
@@ -83,6 +95,7 @@ python sugguf.py                   opens the window with the models of this comp
 python sugguf.py PATH              only that file or folder (GGUF, .basalt, .jinja, Modelfile, Ollama, Hugging Face)
 python sugguf.py --text            writes the result as text; --full adds every template
 python sugguf.py --json FILE       saves the result for other programs; - writes it
+python sugguf.py --offline         without connecting to Hugging Face
 python sugguf.py --lang es         in Spanish
 ```
 
@@ -117,14 +130,14 @@ And these do not show up at all:
 
 - **Spaces at the end of a line.** They are ignored when comparing, so a message hidden in them passes as official.
 - **What is in the weights.** A model can be trained to misbehave, or to hide data in the words of its answers, and have a clean template.
-- **A changed vocabulary of a family without an official one here.** The model says so, under what was not reviewed.
+- **A changed vocabulary of a model whose official one is neither here nor on Hugging Face.** The model says so, under what was not reviewed.
 
 Read what a template changes before trusting it. If a sentence has no reason to be there, do not use the model.
 
 ## Source
 
 - `sugguf.py`: the file to run.
-- `model_reviewer/`: `inventory.py` finds the models, `analysis.py` judges their templates, `vocabulary.py` compares their vocabularies, `render.py` renders each one in its own locked process, `review.py` joins it all, `window.py` and `window.tcss` are the window, `banner.py` the drawing at the top and the status, `cli.py` the command line, `texts.py` every word in both languages.
+- `model_reviewer/`: `inventory.py` finds the models, `analysis.py` judges their templates, `vocabulary.py` compares their vocabularies, `hub.py` looks for the official ones on Hugging Face, `render.py` renders each one in its own locked process, `review.py` joins it all, `window.py` and `window.tcss` are the window, `banner.py` the drawing at the top and the status, `cli.py` the command line, `texts.py` every word in both languages.
 - `official-templates/`: the reference templates, with their source, date and hash in `index.json`.
 - `official-vocabularies/`: the reference vocabularies, also with their source, date and hash. `make_vocabularies.py` makes them.
 - `tests/`: `python tests/test_reviewer.py`.

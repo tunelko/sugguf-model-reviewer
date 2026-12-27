@@ -11,7 +11,7 @@ import time
 from typing import NamedTuple
 import zipfile
 
-from . import NAME, analysis, inventory, vocabulary
+from . import NAME, analysis, hub, inventory, vocabulary
 from .render import Renderer
 from .texts import Words
 
@@ -19,6 +19,7 @@ HOME = Path(__file__).resolve().parents[1]  # The folder of the program, or the 
 PACKED = HOME.is_file()
 ENTRY = str(HOME if PACKED else HOME / (NAME.lower() + ".py"))  # It is opened again to render each template on its own.
 MAX_SHOWN = 200_000
+STAGES = {"search": (0, 45), "online": (45, 75), "render": (75, 100)}  # The part of the whole that each stage takes, more or less.
 GUTTER = 8  # The width of the line number and the mark, in the lines of a comparison.
 # Neither characters that cannot be seen nor those that give orders to the terminal: they are shown by their code.
 STYLES = {  # The colours of each style, for the window and for the terminal.
@@ -39,11 +40,12 @@ def size_of(size: int | None) -> str:
 
 class Review:
     """One review of the given paths and, with `computer`, of the models of this computer.
-    `say(key, **values)` tells how it goes, with keys of texts.py."""
+    `say(key, **values)` tells how it goes, with keys of texts.py, and `progress(key, percent, **values)`, what it is doing."""
 
-    def __init__(self, paths: list[str] = (), computer: bool = True, mount: bool = True, say=lambda key, **values: None):
-        self.paths, self.computer, self.mount, self.say = list(paths), computer, mount, say
-        self.halted = threading.Event()
+    def __init__(self, paths: list[str] = (), computer: bool = True, mount: bool = True, say=lambda key, **values: None, online: bool = True,
+                 progress=lambda key, percent, **values: None):
+        self.paths, self.computer, self.mount, self.say, self.online = list(paths), computer, mount, say, online
+        self.halted, self.progress, self.told = threading.Event(), progress, None
         self.models, self.problems, self.known, self.tables, self.seconds = [], [], {}, {}, 0.0
         self.renderer = Renderer(ENTRY)
 
@@ -52,10 +54,34 @@ class Review:
         self.halted.set()
         self.renderer.stop()
 
+    def step(self, stage: str, part: float, **values) -> None:
+        """Tells how far it is, only when something of what is seen changes."""
+        first, last = STAGES[stage]
+        now = stage, int(first + (last - first) * part), values
+        if now != self.told:
+            self.told = now
+            self.progress("doing_" + stage, now[1], **values)
+
+    def each(self, stage: str, make, rows, workers: int) -> list:
+        """make(row) of every row, several at once, telling how many are done."""
+        rows, done, guard = list(rows), [0], threading.Lock()
+
+        def one(row):
+            result = make(row)
+            with guard:
+                done[0] += 1
+                self.step(stage, done[0] / len(rows), done=done[0], count=len(rows))
+            return result
+
+        if rows:
+            self.step(stage, 0, done=0, count=len(rows))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(one, rows))
+
     def run(self) -> "Review":
         begun = time.monotonic()
         self.say("searching")
-        found, self.problems = inventory.find(self.paths, self.computer, self.halted.is_set)
+        found, self.problems = inventory.find(self.paths, self.computer, self.halted.is_set, lambda place, part: self.step("search", part, place=place))
         if self.computer and (asleep := inventory.distributions()[1]):
             self.say("wsl_stopped", names=", ".join(asleep))
         for problem in self.problems:
@@ -63,27 +89,24 @@ class Review:
         def stored(folder: str):
             return zipfile.Path(HOME, folder + "/") if PACKED else HOME / folder
 
-        known = analysis.references(stored("official-templates"))
-        self.known = {row["id"]: row for row in known}
         if not found:
             self.say("nothing")
             return self
         self.say("found_one" if len(found) == 1 else "found", count=len(found))
+        known, tables = analysis.references(stored("official-templates")), vocabulary.references(stored("official-vocabularies"))
+        self._compare(found, tables)
+        if self.online:
+            more, others = self._search(found, known)
+            known, tables = known + more, tables + others
+            self._compare(found, others and tables)
+        self.known = {row["id"]: row for row in known}
+        self.tables = {row["id"]: {key: value for key, value in row.items() if key != "tokens"} for row in tables}
         texts = {analysis.digest(source["text"]): source["text"] for entry in found for source in entry.get("sources", ())
                  if source["engine"] == "jinja"}
         renders = {}
         if self.mount:
             texts.update({row["sha"]: row["text"] for row in known if row["engine"] == "jinja"})
-            with ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 1)) as pool:
-                renders = dict(zip(texts, pool.map(lambda text: self.renderer.render(text, analysis.cases(text, known)), texts.values())))
-        tables, compared = vocabulary.references(stored("official-vocabularies")), {}
-        self.tables = {row["id"]: {key: value for key, value in row.items() if key != "tokens"} for row in tables}
-        for entry in found:
-            if own := entry.get("vocabulary"):  # Many models share the same one.
-                key = own["tokens"], own["merges"]
-                compared.setdefault(key, None)
-                compared[key] = compared[key] or vocabulary.compare(own, tables)
-                entry["vocabulary"] = {**compared[key], "origin": own["origin"]}
+            renders = dict(zip(texts, self.each("render", lambda text: self.renderer.render(text, analysis.cases(text, known)), texts.values(), min(6, os.cpu_count() or 1))))
         common = analysis.usual(known, renders)
         self.models = sorted((self._judged(entry, known, renders, common) for entry in found),
                              key=lambda row: (-analysis.STATES.index(row["state"]), row["name"].lower(), row["place"]))
@@ -91,10 +114,47 @@ class Review:
         return self
 
     @staticmethod
+    def _compare(found: list[dict], tables: tuple[dict, ...]) -> None:
+        """The vocabulary of each model against the official ones. Many models share the same."""
+        done = {}
+        for entry in found if tables else ():
+            if own := entry.get("vocabulary"):
+                key = own["tokens"], own["merges"]
+                if key not in done:
+                    done[key] = vocabulary.compare(own, tables)
+                entry["table"] = {**done[key], "origin": own["origin"]}
+
+    def _search(self, found: list[dict], known: tuple[dict, ...]) -> tuple[tuple[dict, ...], tuple[dict, ...]]:
+        """The references on Hugging Face for the models whose template or vocabulary is none of those it brings."""
+        same = {analysis.comparable(row["text"]) for row in known}
+        wanting = [entry for entry in found if "error" not in entry and (
+            (entry.get("vocabulary") and (not entry["table"]["reference"] or entry["table"]["changed"]))
+            or any(source["engine"] == "jinja" and analysis.comparable(source["text"]) not in same for source in entry["sources"]))]
+        asked = [entry for entry in wanting if entry.get("repositories") or entry.get("search")]
+        for entry in wanting:
+            entry["note"] = {"code": "origin", "name": ""}
+        if asked:
+            self.say("online_one" if len(asked) == 1 else "online", count=len(asked))
+        site, templates, tables = hub.Hub(self.halted.is_set), {}, {}
+        rows = []
+        for entry, (more, entry["note"]) in zip(asked, self.each("online", site.lookup, asked, 6)):
+            rows += more
+        for row in sorted(rows, key=lambda row: (not row["official"], row["guess"], row["id"])):  # Of two equal ones, the maker's.
+            about = {key: row[key] for key in ("publisher", "family", "date", "official", "guess")}
+            for name, text in row["templates"].items():
+                templates.setdefault(text, {**about, "id": f"{row['id']} {name}".strip(), "file": row["id"], "source": row["template_source"], "text": text,
+                                            "sha": analysis.digest(text), "engine": "jinja", "words": frozenset(analysis.words_in(text))})
+            if row["tokens"]:
+                tables.setdefault(row["tokens"], {**about, "id": row["id"], "source": row["table_source"], "merges": row["merges"], "tokens": row["tokens"].encode().split(b"\0")})
+        if site.down:
+            self.say("no_connection")
+        return tuple(row for text, row in templates.items() if analysis.comparable(text) not in same), tuple(tables.values())
+
+    @staticmethod
     def _judged(entry: dict, known, renders: dict, common) -> dict:
         model = {key: entry.get(key) for key in ("name", "place", "size", "path", "root")}
-        model.update(extras=entry.get("extras") or [], unseen=entry.get("unseen") or [], traits=[], vocabulary=entry.get("vocabulary"),
-                     provider=entry.get("provider"))
+        model.update(extras=entry.get("extras") or [], unseen=entry.get("unseen") or [], traits=[], vocabulary=entry.get("table"),
+                     provider=entry.get("provider"), note=entry.get("note"))
         if entry.get("error"):
             return {**model, "state": "unreadable", "reason": {"code": entry["error"]}, "pieces": []}
         pieces = [analysis.judge(source, known, renders, common) for source in entry["sources"]
@@ -232,13 +292,16 @@ def _compared(review: Review, piece: dict, words: Words) -> tuple[str, str]:
     return words("same_as" if fine else "unlike", reference=words.reference(reference)), "good" if fine else "mark"
 
 
-def _entries(table: dict | None, words: Words) -> list[tuple[str, str]]:
+def _entries(review: Review, table: dict | None, words: Words) -> list[tuple[str, str]]:
     """How the vocabulary compares with the official one."""
     if not table:
         return []
     if not table["reference"]:
         return [(words("no_vocabulary"), "")]
-    return [(words("entries_changed", count=table["changed"]), "bad") if table["changed"] else (words("same_entries", count=table["size"]), "good")]
+    reference = review.tables[table["reference"]]
+    if table["changed"]:
+        return [(words("entries_changed", count=table["changed"]), "bad")]
+    return [(words("same_entries" if reference.get("official", True) else "same_known", count=table["size"], **({} if reference.get("official", True) else {"name": reference["publisher"]})), "good")]
 
 
 def card(review: Review, model: dict, words: Words) -> list[Line]:
@@ -251,13 +314,17 @@ def card(review: Review, model: dict, words: Words) -> list[Line]:
     for code in dict.fromkeys(row["code"] for row in model["extras"]):
         names = [safe(row["name"]) for row in model["extras"] if row["code"] == code and row["name"]]
         extras += [(words("extra_" + code), "")] + [("  " + ", ".join(names), "mark")] * bool(names)
+    notes = [(words("trait_" + code), "") for code in model["traits"]]
+    alone = any(piece["active"] and piece["engine"] == "jinja" and not piece["reference"] for piece in model["pieces"]) or "vocabulary" in model["unseen"]
+    if model["note"] and alone:
+        notes.append((words("note_" + model["note"]["code"], name=safe(model["note"]["name"])), ""))
     who = model["provider"]
     return [
         *_card([("field_provider", [(words("provider_" + who["source"], name=safe(who["name"])) if who else words("provider_unknown"), "")]),
                 ("field_problem", _problems(model, words)), ("field_diagnosis", [(_diagnosis(model, words), "")]), ("field_adds", list(dict.fromkeys(adds)))], words),
         BLANK,
-        *_card([("field_template", templates), ("field_vocabulary", _entries(model["vocabulary"], words)),
-                ("field_notes", [(words("trait_" + code), "") for code in model["traits"]]), ("field_extras", extras),
+        *_card([("field_template", templates), ("field_vocabulary", _entries(review, model["vocabulary"], words)),
+                ("field_notes", notes), ("field_extras", extras),
                 ("field_unseen", [(words("unseen_" + code), "") for code in model["unseen"]] if model["pieces"] else [])], words),
         *[BLANK] * bool(model["pieces"]),
         *_card([("field_program", [(model["place"], "")] if model["place"] else []), ("field_size", [(size_of(model["size"]), "")] if model["size"] else []),
@@ -276,7 +343,7 @@ def _vocabulary(review: Review, table: dict, words: Words) -> list[Line]:
     rows += [(words("cut"), "dim")] * (table["changed"] > len(table["rows"]))
     more = [(f"{table['added']}: " + ", ".join(f"“{safe(name)}”" for name in table["names"]), "mark")] * bool(table["added"])
     return [Line(words("vocabulary"), "title"), *_card([
-        ("field_result", _entries(table, words)), ("field_changes", rows), ("field_adds", more),
+        ("field_result", _entries(review, table, words)), ("field_changes", rows), ("field_adds", more),
         ("field_notes", [(words("other_merges"), "")] * (table["same_merges"] is False)),
         *_sources(review.tables.get(table["reference"]), table["origin"], words)], words)]
 

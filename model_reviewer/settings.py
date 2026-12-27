@@ -1,5 +1,5 @@
-"""The folders, and the single files, the person has added to the search. It is the only thing the program remembers, and the only file it writes
-without being asked for a name."""
+"""The folders, and the single files, the person has added to the search. Next to them, hub.py keeps the official templates and
+vocabularies that it has downloaded. The program writes nothing else without being asked for a name."""
 from __future__ import annotations
 
 import json

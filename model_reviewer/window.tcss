@@ -46,6 +46,8 @@ Status { width: 100%; height: 100%; padding: 0 2; content-align: center middle; 
 #dialog Button.-primary:focus { background: #ecf6ff; color: #11151d; }
 #language:focus > SelectCurrent { background: #34507a; color: #ffffff; }
 
+#progress { height: 1; margin: 0 3; }
+
 #nav { height: auto; margin: 0 2 1 2; align-horizontal: right; }
 #nav Button { margin-left: 1; background: #1f2838; }
 .-narrow #nav Button { min-width: 8; }

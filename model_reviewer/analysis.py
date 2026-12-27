@@ -162,6 +162,8 @@ def nearest(text: str, engine: str, known: tuple[dict, ...]) -> tuple[dict | Non
             continue
         if comparable(row["text"]) == same:
             return row, True
+        if row.get("guess"):
+            continue  # Found by its name: only the same text shows that it is the right one.
         ratio = difflib.SequenceMatcher(None, lines_of(row["text"]), mine, autojunk=False).ratio()
         if ratio > score:
             best, score = row, ratio

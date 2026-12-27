@@ -57,6 +57,26 @@ def folded(console, text: str, style: str, width: int, column: int = 0) -> str:
     return text[:hang] + ("\n" + " " * (column + hang)).join(line.plain for line in Text(text[hang:]).wrap(console, width - hang))
 
 
+class Progress(Static):
+    """What the review is doing and how much of it is done, in one line. It is only there while it works."""
+    doing, percent = None, 0
+
+    def show(self, words: Words, doing: tuple[str, dict] | None, percent: int = 0) -> None:
+        self.words, self.percent = words, percent
+        self.doing = doing
+        self.set_class(not doing, "empty")
+        self.refresh()
+
+    def render(self) -> Text:
+        if not self.doing:
+            return Text("")
+        key, values = self.doing
+        said = set_cell_size(safe(self.words(key, **values)), min(44, max(20, self.size.width // 2)))
+        room = max(4, self.size.width - cell_len(said) - 7)
+        full = room * self.percent // 100
+        return Text.assemble((said + "  ", STYLES["title"]), ("━" * full, "#a8d6ff"), ("━" * (room - full), "#2a3850"), f" {self.percent:>3}%", no_wrap=True)
+
+
 class ModelTree(DirectoryTree):
     """The folders and, among the files, only those that can be reviewed."""
     ICON_NODE, ICON_NODE_EXPANDED, ICON_FILE = "▸ ", "▾ ", "  "
@@ -177,16 +197,24 @@ class Window(App):
             super().__init__()
             self.key, self.values = key, values
 
+    class Doing(Message):
+        """How far the review is."""
+
+        def __init__(self, key: str, percent: int, values: dict):
+            super().__init__()
+            self.key, self.percent, self.values = key, percent, values
+
     class Reviewed(Message):
         """The end of a review. Without a review, it failed: the reason has already been said."""
         def __init__(self, review: Review | None):
             super().__init__()
             self.review = review
 
-    def __init__(self, paths: list[str], computer: bool, mount: bool, language: str, scene: Scene | None = None, intro: bool = False):
+    def __init__(self, paths: list[str], computer: bool, mount: bool, language: str, scene: Scene | None = None, intro: bool = False, online: bool = True):
         super().__init__()
         self.paths, self.computer, self.tested, self.words = paths, computer, mount, Words(language)
         self.review, self.current, self.opened, self.events = None, None, None, []
+        self.online = online
         self.scene, self.intro, self.lit = scene or random.choice(SCENES), intro, None
         self.register_theme(THEME)
         self.theme = THEME.name
@@ -207,6 +235,7 @@ class Window(App):
                 with VerticalScroll(id="content"):
                     yield Static(id="text", markup=False)
         yield FramedLog(id="activity", max_lines=200, min_width=20, wrap=True)
+        yield Progress(id="progress", classes="empty")
         with Horizontal(id="nav"):
             for action in self.NAV:
                 yield Button(id=action)
@@ -255,6 +284,8 @@ class Window(App):
             self.query_one("#" + name, Tab).label = words("tab_" + name)
         self.query_one("#details").border_title = words("details")
         self.query_one("#activity").border_title = words("activity")
+        progress = self.query_one(Progress)
+        progress.show(words, progress.doing, progress.percent)
         log = self.query_one("#activity", RichLog)
         log.clear()
         for event in self.events:
@@ -331,7 +362,14 @@ class Window(App):
         self.events = [*self.events[-199:], (f"{datetime.now():%H:%M:%S}", event.key, event.values)]
         self.query_one("#activity", RichLog).write(self.told(*self.events[-1]))
 
+    @on(Doing)
+    def doing(self, event: Doing) -> None:
+        if self.current:
+            self.query_one(Progress).show(self.words, (event.key, event.values), event.percent)
+
     def busy(self, busy: bool) -> None:
+        if not busy:
+            self.query_one(Progress).show(self.words, None)
         self.query_one("#models").loading = busy
         self.query_one(Banner).work(busy)
         for action in ("scan", "folders", "export"):
@@ -339,7 +377,8 @@ class Window(App):
 
     def action_scan(self) -> None:
         if not self.current:
-            self.current = Review(self.paths, self.computer, self.tested, self.say)
+            self.current = Review(self.paths, self.computer, self.tested, self.say, self.online,
+                                  lambda key, percent, **values: self.post_message(self.Doing(key, percent, values)))
             self.busy(True)
             self.work_on(self.current)
 

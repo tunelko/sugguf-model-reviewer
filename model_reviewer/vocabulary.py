@@ -14,6 +14,7 @@ import re
 MAX_FILE = 64 * 1024 * 1024
 MAX_SHOWN = 200
 MIN_LIKENESS = 0.5  # Below this the closest official vocabulary belongs to another family.
+MIN_GUESSED = 0.99  # The same, for one found by its name.
 FILLER = re.compile(rb"|\[PAD\d+\]|<\|?(?:reserved|extra|unused|placeholder|dummy)[\w ]*\|?>", re.IGNORECASE)
 # How these vocabularies write each byte: the ones that can be seen as they are, and the rest from U+0100 on.
 SEEN = [*range(33, 127), *range(161, 173), *range(174, 256)]
@@ -94,7 +95,7 @@ def compare(own: dict, known: tuple[dict, ...]) -> dict:
     result = {"origin": own["origin"], "size": len(mine), "reference": None, "changed": 0, "rows": [], "added": 0, "names": [], "same_merges": None}
     alike = [sum(map(bytes.__eq__, row["tokens"], mine)) for row in known]
     best = max(range(len(known)), key=alike.__getitem__, default=None)
-    if best is None or alike[best] < MIN_LIKENESS * len(known[best]["tokens"]):
+    if best is None or alike[best] < (MIN_GUESSED if known[best].get("guess") else MIN_LIKENESS) * len(known[best]["tokens"]):
         return result
     official = known[best]["tokens"]
     changed = [(number, text) for number, text in enumerate(official) if text and (number >= len(mine) or mine[number] != text)]
