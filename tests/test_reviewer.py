@@ -1,12 +1,15 @@
 """The program run for real, on toy models in a temporary folder. With SUGGUF=sugguf.pyz, the single file made by build.py."""
 import asyncio
+import _thread
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -24,7 +27,7 @@ PROGRAM = Path(os.environ.get("SUGGUF") or SOURCE / "sugguf.py").resolve()
 PACKED = PROGRAM.suffix == ".pyz"
 HOME = PROGRAM if PACKED else SOURCE
 sys.path.insert(0, str(HOME))
-from model_reviewer import banner, hub, intro, inventory, render, review, settings, texts, vocabulary
+from model_reviewer import banner, gguf_header, hub, intro, inventory, known, render, review, settings, texts, vocabulary
 from model_reviewer import window as window_module
 from model_reviewer.window import Row, Window
 
@@ -74,6 +77,20 @@ def gguf(path, template=None, **more):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, len(values)) + b"".join(
         text(key) + value_of(value) for key, value in values.items()))
+
+
+def ollama(root, name, *parts):
+    """A model in a folder of Ollama: its name there, and the kind and the content of each of its parts."""
+    layers = []
+    (root / "blobs").mkdir(parents=True, exist_ok=True)
+    for kind, data in parts:
+        code = hashlib.sha256(data).hexdigest()
+        (root / "blobs" / ("sha256-" + code)).write_bytes(data)
+        layers.append({"mediaType": "application/vnd.ollama.image." + kind, "digest": "sha256:" + code, "size": len(data)})
+    path = root / "manifests" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"layers": layers}), "utf-8")
+    return layers
 
 
 class Temporary(unittest.TestCase):
@@ -204,15 +221,10 @@ class Reviewer(Temporary):
     def test_a_folder_of_ollama_is_recognised(self):
         root = self.folder / "models"
         gguf(self.folder / "weights.gguf", OFFICIAL)
-        parts = []
-        for kind, data in (("model", (self.folder / "weights.gguf").read_bytes()), ("system", b"Be brief.")):
-            name = hashlib.sha256(data).hexdigest()
-            (root / "blobs").mkdir(parents=True, exist_ok=True)
-            (root / "blobs" / ("sha256-" + name)).write_bytes(data)
-            parts.append({"mediaType": "application/vnd.ollama.image." + kind, "digest": "sha256:" + name, "size": len(data)})
+        parts = ollama(root, "registry.ollama.ai/library/test/8b", ("model", (self.folder / "weights.gguf").read_bytes()), ("system", b"Be brief."))
         place = root / "manifests/registry.ollama.ai/library/test"
-        place.mkdir(parents=True)
-        (place / "8b").write_text(json.dumps({"layers": parts}), "utf-8")
+        for stray in ("desktop.ini", "registry.ollama.ai/desktop.ini", "registry.ollama.ai/library/.DS_Store"):  # Left there by the system.
+            (root / "manifests" / stray).write_text("x", "utf-8")
         (place / "damaged").write_text("{", "utf-8")
         (place / "partial").write_text(json.dumps({"layers": [{**parts[0], "digest": "sha256:" + "0" * 64}]}), "utf-8")
         rows = self.models(root, code=1)
@@ -370,7 +382,8 @@ class Reviewer(Temporary):
         self.assertIn("swapped.gguf (tokenizer.ggml.tokens)", out)
 
     def test_the_provider_is_told_with_what_says_so(self):
-        for path, found in (("hf.co/ann/model/q4", ("ann", "hugging_face")), ("registry.ollama.ai/library/m/1b", ("Ollama", "library")),
+        for path, found in (("hf.co/ann/model/q4", ("ann", "hugging_face")), ("registry.ollama.ai/library/qwen4/1b", ("Ollama", "library")),
+                            ("registry.ollama.ai/library/mine/1b", ("Ollama", "local")),
                             ("registry.ollama.ai/ann/m/1b", ("ann", "ollama")), ("example.org/ann/m/1b", ("ann", "address"))):
             self.assertEqual(tuple(inventory.ollama_provider(path).values()), found)
         gguf(self.folder / "p/said.gguf", OFFICIAL, **{"general.quantized_by": "Bob"})
@@ -391,7 +404,7 @@ class Reviewer(Temporary):
                 "ann/toy": {"cardData": {"base_model": ["Qwen/toy"]}}, "eve/trap": {"cardData": {}}}
         asked = []
 
-        def fetch(path, limit=0):
+        def fetch(path, limit=0, stopped=None):
             asked.append(path)
             for name, row in site.items():
                 if path == f"/api/models/{name}":
@@ -434,10 +447,167 @@ class Reviewer(Temporary):
             self.assertIn("no_connection", told)
 
     def test_only_names_of_hugging_face_leave_the_computer(self):
-        for path, found in (("hub/models--ann--model/a.gguf", ["ann/model"]), ("my--secret/a.gguf", []), ("work/secret/a.gguf", [])):
-            self.assertEqual(inventory.repository_of_path("", self.folder / path, self.folder), found)
+        for place, path, found in (("", "hub/models--ann--model/snapshots/1/a.gguf", ["ann/model"]), ("", "my--secret/a.gguf", []), ("", "work/secret/a.gguf", []),
+                                   ("", "models--Acme--Secret.gguf", []), ("", "models--Acme--Secret/a.gguf", []), ("LM Studio", "Clients/Acme/a.gguf", []),
+                                   ("LM Studio", "bartowski/toy-GGUF/a.gguf", ["bartowski/toy-GGUF"]), ("LM Studio", "Qwen/toy/a.gguf", ["Qwen/toy"])):
+            with self.subTest(place=place, path=path):
+                self.assertEqual(inventory.repository_of_path(place, self.folder / path, self.folder), found)
+        for name, public in (("Llama 3.2 3B Instruct", True), ("deepseek-r1-32b-q4_K_M", True), ("Models Mistralai Mistral Nemo Instruct 2407", True),
+                             ("Internal Project X", False), ("qwen4-acme", False), ("qwen4 600123456", False), ("qwen4-año", False), ("4-8", False), ("", False)):
+            with self.subTest(name=name):
+                self.assertEqual(known.is_public(name), public)
+        for path, title in (("mine/latest", "Qwen4 35B"), ("qwen4/35b", "Internal Project X"), ("qwen4/acme", "Qwen4 35B")):  # Those made here are kept with the library.
+            gguf(self.folder / "toy.gguf", OFFICIAL, **{"general.name": title})
+            ollama(self.folder / "o", "registry.ollama.ai/library/" + path, ("model", (self.folder / "toy.gguf").read_bytes()))
+        self.assertEqual({row["name"]: row.get("search") for row in inventory.ollama_models(self.folder / "o", lambda: False)},
+                         {"mine:latest": None, "qwen4:35b": ["qwen4-35b"], "qwen4:acme": ["Qwen4 35B"]})
         self.assertEqual(inventory.repositories_of_header({"general.repo_url": "https://example.org/ann/model", "general.name": "secret"}), [])
         self.assertIsNone(hub.Hub().about("../../secret"))
+
+    def test_the_closest_vocabulary_is_the_one_with_fewest_differences(self):
+        """Many extend another one: the most equal entries would choose the longest, and call an untouched model different."""
+        def official(name, *tokens, **more):
+            return {"id": name, "publisher": name.upper(), "tokens": [token.encode() for token in tokens], "merges": None, **more}
+        short, long = official("short", "a", "b", "c", "d"), official("long", "a", "b", "c", "d", "e", "f")
+        for own, found in (("abcd", ("short", 4, 0, 0)), ("abcdef", ("long", 6, 0, 0)), ("abcdeX", ("long", 5, 1, 0)), ("abXd", ("short", 3, 1, 0)), ("abcdXYZ", ("short", 4, 0, 3)),
+                           ("zyxw", (None, 0, 0, 0))):
+            for known_ones in ((short, long), (long, short)):
+                with self.subTest(own=own, first=known_ones[0]["id"]):
+                    told = vocabulary.compare({"tokens": b"\0".join(letter.encode() for letter in own), "merges": None, "origin": ""}, known_ones)
+                    self.assertEqual(tuple(told[key] for key in ("reference", "same", "changed", "added")), found)
+        guessed = official("guessed", *"abcd", guess=True)  # Too far for one found by its name, so it does not leave the good one out.
+        self.assertEqual(vocabulary.compare({"tokens": b"a\0b\0c\0X", "merges": None, "origin": ""}, (guessed, short))["reference"], "short")
+
+    def test_what_is_said_of_a_vocabulary_names_the_one_it_was_compared_with(self):
+        tokens = [f"w{number}" for number in range(300)]
+        table = {"id": "unsloth/toy", "publisher": "Unsloth", "family": "toy", "date": "2026-01-02", "official": False, "source": "https://example.invalid/tokenizer.json",
+                 "merges": None, "tokens": [token.encode() for token in tokens]}
+        for name, own in (("same", tokens), ("more", [*tokens, "extra"]), ("changed", ["other", *tokens[1:]])):
+            gguf(self.folder / f"v/{name}.gguf", OFFICIAL, **{"tokenizer.ggml.tokens": own})
+        with mock.patch.object(vocabulary, "references", lambda _folder: (table,)):
+            found = review.Review([str(self.folder / "v")], False, False, online=False).run()
+        said = {language: {model["name"]: " ".join(" ".join(row.label + " " + row.text for name in ("card", "changes") for row in review.VIEWS[name](found, model, texts.Words(language))).split())
+                           for model in found.models} for language in texts.LANGUAGES}
+        for language, model, part in (
+                ("en", "same", "Vocabulary: Same as the one published by Unsloth, entry by entry: 300."), ("en", "same", "Variant: Unsloth, toy"),
+                ("en", "more", "entry by entry: 300. It also brings entries of its own: 1."), ("en", "more", "It adds: 1: “extra”"),
+                ("en", "changed", "Its vocabulary is not the one published by Unsloth. Entries changed: 1."), ("en", "changed", "Entries that are not those published by Unsloth: 1."),
+                ("es", "same", "Igual que el que publica Unsloth, entrada por entrada: 300."), ("es", "same", "Variante: Unsloth, toy"),
+                ("es", "more", "También trae entradas propias: 1."), ("es", "changed", "Su vocabulario no es el que publica Unsloth. Entradas cambiadas: 1.")):
+            with self.subTest(language=language, model=model, part=part):
+                self.assertIn(part, said[language][model])
+        self.assertNotIn("entries of its own", said["en"]["same"])
+
+    def test_every_vocabulary_of_an_ollama_model_is_compared(self):
+        official = [row.decode() for row in next(row for row in vocabulary.references(SOURCE / "official-vocabularies") if row["id"] == "qwen.gz")["tokens"]]
+        files = {}
+        for name, tokens in (("good", official), ("bad", ["CHANGED", *official[1:]]), ("odd", ["a", "b"])):
+            gguf(self.folder / name, OFFICIAL, **{"tokenizer.ggml.tokens": tokens, "general.base_model.0.repo_url": "https://huggingface.co/Qwen/" + name})
+            files[name] = (self.folder / name).read_bytes()
+        for name, second in (("one", "good"), ("two", "bad"), ("three", "odd")):
+            ollama(self.folder / "o", f"registry.ollama.ai/library/{name}/1b", ("model", files["good"]), ("model", files[second]))
+        rows = self.models(self.folder / "o")
+        self.assertEqual({name: (row["state"], row["vocabulary"]["changed"], "vocabulary" in row["unseen"]) for name, row in rows.items()},
+                         {"one:1b": ("official", 0, False), "two:1b": ("different", 1, False), "three:1b": ("official", 0, True)})
+        self.assertIn(hashlib.sha256(files["bad"]).hexdigest(), rows["two:1b"]["vocabulary"]["origin"])
+        self.assertEqual({row["name"]: row["repositories"] for row in inventory.ollama_models(self.folder / "o", lambda: False)}["two:1b"], ["Qwen/good", "Qwen/bad"])
+
+    def test_a_damaged_header_does_not_end_the_review(self):
+        for key in gguf_header.KEPT:
+            gguf(self.folder / f"m/{key}.gguf", OFFICIAL, **{"tokenizer.ggml.tokens": ["a"], key: "a text, not a list"})
+        gguf(self.folder / "m/good.gguf", OFFICIAL)
+        rows = self.models(self.folder / "m", code=1)
+        self.assertEqual({name: (row["state"], row["reason"]["code"]) for name, row in rows.items()},
+                         {"good": ("official", "official"), **{key: ("unreadable", "header_type") for key in gguf_header.KEPT}})
+
+    def test_an_old_tokenizer_with_a_list_of_classes_is_read(self):
+        for number, listed in enumerate((["ann/other--tok.Slow", None], "ann/other--tok.Slow", {"AutoTokenizer": ["ann/other--tok.Slow", None]}, None)):
+            folder = self.folder / f"m/old{number}"
+            folder.mkdir(parents=True)
+            (folder / "tokenizer_config.json").write_text(json.dumps({"chat_template": OFFICIAL, "auto_map": listed}), "utf-8")
+        rows = self.models(self.folder / "m")
+        self.assertEqual({name: (row["state"], [extra["name"] for extra in row["extras"]]) for name, row in rows.items()},
+                         {"old0": ("official", ["ann/other"]), "old1": ("official", ["ann/other"]), "old2": ("official", ["ann/other"]), "old3": ("official", [])})
+
+    def test_each_template_tells_its_own_file(self):
+        folder, files = self.folder / "model", {"": "chat_template.jinja", "tool_use": "additional_chat_templates/tool_use.jinja", "rag": "tokenizer_config.json"}
+        (folder / "additional_chat_templates").mkdir(parents=True)
+        for name in ("", "tool_use"):
+            (folder / files[name]).write_text(OFFICIAL + f"{{# {name} #}}", "utf-8")
+        (folder / files["rag"]).write_text(json.dumps({"chat_template": [{"name": "rag", "template": OFFICIAL}]}), "utf-8")
+        pieces = next(iter(self.models(folder).values()))["pieces"]
+        self.assertEqual({piece["variant"]: Path(piece["origin"]) for piece in pieces}, {name: folder / file for name, file in files.items()})
+        about = {"id": "Qwen/toy", "version": "abc", "date": "", "account": False, "files": {name.rsplit("/", 1)[-1]: name for name in ("chat_template.jinja", "sub/tokenizer_config.json")}}
+        with mock.patch.object(hub, "fetch", lambda path, *_: (folder / path.rsplit("/", 1)[-1]).read_bytes()):
+            found = hub.Hub().reference(about)
+        self.assertEqual({name: row["source"].split("/abc/")[1] for name, row in found["templates"].items()}, {"": "chat_template.jinja", "rag": "sub/tokenizer_config.json"})
+
+    def test_what_a_repository_lacks_is_looked_for_in_the_next(self):
+        site = hub.Hub()
+        has = {"Qwen/Base": ({}, "a"), "Qwen/Chat": ({"": {}}, ""), "Qwen/Both": ({"": {}}, "a"), "Qwen/None": None}
+        asked = []
+
+        def reference(about):
+            asked.append(about["id"])
+            return has[about["id"]] and dict(zip(("templates", "tokens"), has[about["id"]]), id=about["id"])
+        with mock.patch.object(site, "maker_of", lambda name: ({"id": name}, name)), mock.patch.object(site, "reference", reference):
+            for names, used, note in ((("Base", "Chat", "Both"), ["Base", "Chat"], None), (("Both", "Chat"), ["Both"], None), (("Base",), ["Base"], None), (("None",), [], "account")):
+                with self.subTest(names=names):
+                    asked.clear()
+                    rows, why = site.lookup({"repositories": ["Qwen/" + name for name in names]})
+                    self.assertEqual(([row["id"][5:] for row in rows], why and why["code"]), (used, note))
+                    self.assertEqual(len(asked), max(len(used), 1))  # It does not ask for what it no longer needs.
+            has["Qwen/Chat"] = None
+            with mock.patch.object(site, "maker_of", side_effect=[({"id": "Qwen/Base"}, "Qwen/Base"), hub.NoConnection]):  # What was found is kept.
+                rows, why = site.lookup({"repositories": ["Qwen/Base", "Qwen/Chat"]})
+            self.assertEqual(([row["id"] for row in rows], why["code"]), (["Qwen/Base"], "connection"))
+
+    def test_a_download_cut_short_is_not_taken_for_whole(self):
+        class Answer(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                if self.path == "/chunks":  # Without saying how long it is.
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.end_headers()
+                    self.wfile.write(b"a\r\n12345")
+                else:
+                    self.send_header("Content-Length", "10")
+                    self.end_headers()
+                    self.wfile.write(b"1234567890"[:10 if self.path == "/whole" else 5])
+
+            def log_message(self, *_):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Answer)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with mock.patch.object(hub, "SITE", f"http://127.0.0.1:{server.server_port}"):
+            self.assertEqual(hub.fetch("/whole"), b"1234567890")
+            for path in ("/half", "/chunks"):
+                with self.subTest(path), self.assertRaises(hub.NoConnection):
+                    hub.fetch(path)
+            with self.assertRaises(hub.Missing):
+                hub.fetch("/whole", 9)
+            with self.assertRaises(inventory.Stopped):
+                hub.fetch("/whole", 10, lambda: True)
+
+    def test_an_interrupted_review_tells_those_that_are_running(self):
+        found, asked = review.Review([], False), []
+
+        def slow(row):
+            asked.append(row)
+            found.halted.wait(8)
+        before = signal.signal(signal.SIGINT, signal.default_int_handler)  # A task in the background may ignore it.
+        self.addCleanup(signal.signal, signal.SIGINT, before)
+        clock = threading.Timer(0.5, _thread.interrupt_main)
+        clock.start()
+        self.addCleanup(clock.cancel)
+        begun = time.monotonic()
+        with self.assertRaises(KeyboardInterrupt):
+            found.each("online", slow, range(12), 6)
+        self.assertLess(time.monotonic() - begun, 5)
+        self.assertEqual((found.halted.is_set(), len(asked)), (True, 6))
 
     @unittest.skipUnless(os.name == "nt", "only Windows has other systems inside")
     def test_the_systems_inside_windows_are_found_without_starting_them(self):

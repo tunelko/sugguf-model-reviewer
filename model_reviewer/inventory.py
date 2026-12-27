@@ -10,7 +10,7 @@ import stat
 import struct
 import subprocess
 
-from . import gguf_header, settings, vocabulary
+from . import gguf_header, known, settings, vocabulary
 from .gguf_header import Unreadable
 
 MAX_JSON = 32 * 1024 * 1024
@@ -115,22 +115,32 @@ def provider(name: str, source: str) -> dict:
     return {"name": name, "source": source}
 
 
+def cached(path: Path) -> str:
+    """The repository that a file was downloaded from, if it is in the cache of Hugging Face: models--author--model/snapshots."""
+    for part, inner in zip(path.parts, path.parts[1:]):
+        if part.startswith("models--") and inner == "snapshots":
+            return part[8:].replace("--", "/")
+    return ""
+
+
 def provider_of_path(place: str, path: Path, root: Path) -> dict | None:
     """The one in the folders: models--author--model of Hugging Face, or author/model of LM Studio."""
+    if "/" in (repository := cached(path)):
+        return provider(repository.split("/")[0], "hugging_face")
     for part in path.parts:
         if found := re.fullmatch(r"(?:models--)?([\w.-]+?)--.+", part):
-            return provider(found[1], "hugging_face" if part.startswith("models--") else "folder")
+            return provider(found[1], "folder")
     inner = path.relative_to(root).parts if place.startswith("LM Studio") and path.is_relative_to(root) else ()
     return provider(inner[0], "folder") if len(inner) > 2 else None
 
 
 def repository_of_path(place: str, path: Path, root: Path) -> list[str]:
-    """The repository of Hugging Face that the folders are named after."""
-    for part in path.parts:
-        if found := re.fullmatch(r"models--([\w.-]+?)--([\w.-]+)", part):
-            return [f"{found[1]}/{found[2]}"]
+    """The repository of Hugging Face that the folders are named after. In LM Studio they can also be a person's own, with
+    private names: only those of a known publisher count."""
+    if "/" in (repository := cached(path)):
+        return [repository]
     inner = path.relative_to(root).parts if place.startswith("LM Studio") and path.is_relative_to(root) else ()
-    return ["/".join(inner[:2])] if len(inner) > 2 else []
+    return ["/".join(inner[:2])] if len(inner) > 2 and inner[0].lower() in known.MAKERS | known.PUBLISHERS else []
 
 
 def repositories_of_header(values: dict) -> list[str]:
@@ -172,11 +182,11 @@ def ollama_name(path: str) -> str:
 
 
 def ollama_provider(path: str) -> dict:
-    """The one in the address that Ollama downloaded the model from."""
-    host, *rest, _tag = path.split("/")
+    """The one in the address that Ollama downloaded the model from. The models made on this computer also have that of its library."""
+    host, owner, model, _tag = path.split("/")
     if host in ("registry.ollama.ai", "ollama.com"):
-        return provider("Ollama", "library") if rest[:1] == ["library"] else provider(rest[0], "ollama")
-    return provider(rest[0], "hugging_face" if host in ("hf.co", "huggingface.co") else "address") if rest else provider(host, "address")
+        return provider("Ollama", "library" if model in known.LIBRARY else "local") if owner == "library" else provider(owner, "ollama")
+    return provider(owner, "hugging_face" if host in ("hf.co", "huggingface.co") else "address")
 
 
 def layers_of(data: bytes, blobs: Path | None = None) -> list[dict]:
@@ -215,13 +225,13 @@ def modelfile_parts(text: str, origin: str) -> tuple[list[dict], list[dict]]:
             [extra("adapter", value) for kind, value in rows if value and kind == "adapter"])
 
 
-def ollama_sources(folder: Path, layers: list[dict]) -> tuple[list[dict], dict | None, dict]:
-    """What an Ollama model brings: its template, its instructions, and the template and the vocabulary inside the GGUF. Also
-    the values of that GGUF."""
+def ollama_sources(folder: Path, layers: list[dict]) -> tuple[list[dict], list[dict | None], list[dict]]:
+    """What an Ollama model brings: its template, its instructions, and the template and the vocabulary inside each GGUF. Also
+    the values of each GGUF: there can be several, one for each program that runs the model."""
     def blob(layer: dict) -> Path:
         return folder / "blobs" / layer["digest"].replace(":", "-")
 
-    sources, own, table, header = [], False, None, {}
+    sources, own, tables, headers = [], False, [], []
     for layer in layers:
         kind = layer["mediaType"].rsplit(".", 1)[-1]
         if kind in ("template", "system", "messages"):
@@ -233,15 +243,18 @@ def ollama_sources(folder: Path, layers: list[dict]) -> tuple[list[dict], dict |
         if layer["mediaType"].endswith("image.model"):
             values = gguf_header.texts(blob(layer))
             sources += header_templates(blob(layer), values, active=not own)
-            table, header = table or vocabulary.of_header(values, str(blob(layer))), header or values
+            tables.append(vocabulary.of_header(values, str(blob(layer))))
+            headers.append(values)
     if not sources and not any(layer["mediaType"].endswith("image.model") for layer in layers):
         raise Unreadable("unknown_parts")  # Nothing has been read: it cannot be taken for clean.
-    return sources, table, header
+    return sources, tables, headers
 
 
 def ollama_models(folder: Path, stopped, place: str = "Ollama", told=lambda part: None) -> list[dict]:
-    """The models of an Ollama folder. It uses two manifest folders at once and a model may be in only one: both are read."""
-    rows, files = {}, [(root, path) for root in (folder / "manifests", folder / "manifests-v2") for path in files_of(root, stopped)]
+    """The models of an Ollama folder. It uses two manifest folders at once and a model may be in only one: both are read.
+    Those of a model are always at host/owner/model/tag: the system leaves files of its own in other places."""
+    rows, files = {}, [(root, path) for root in (folder / "manifests", folder / "manifests-v2") for path in files_of(root, stopped)
+                       if len(path.relative_to(root).parts) == 4]
     for number, (root, path) in enumerate(files):
         if stopped():
             raise Stopped
@@ -251,11 +264,13 @@ def ollama_models(folder: Path, stopped, place: str = "Ollama", told=lambda part
         try:
             layers = layers_of(path.read_bytes(), folder / "blobs")
             entry["size"] = sum(row.get("size", 0) for row in layers)
-            entry["sources"], entry["vocabulary"], header = ollama_sources(folder, layers)
+            entry["sources"], entry["vocabularies"], headers = ollama_sources(folder, layers)
             parts = path.relative_to(root).parts
-            entry["repositories"] = repositories_of_header(header) + ["/".join(parts[1:3])] * (parts[0] in ("hf.co", "huggingface.co") and len(parts) == 4)
-            if entry["provider"]["source"] == "library":  # Its names are public. Those of other files are never sent.
-                entry["search"] = [text for text in (header.get("general.name"), name.replace(":latest", "").replace(":", "-")) if text]
+            entry["repositories"] = list(dict.fromkeys(row for header in headers for row in repositories_of_header(header)))
+            entry["repositories"] += ["/".join(parts[1:3])] * (parts[0] in ("hf.co", "huggingface.co"))
+            if entry["provider"]["source"] == "library":  # Even so, a person may have put a name of their own to the version, or to the file.
+                names = [*(header.get("general.name", "") for header in headers), name.replace(":latest", "").replace(":", "-")]
+                entry["search"] = [text for text in dict.fromkeys(names) if known.is_public(text)]
             kinds = [row["mediaType"].rsplit(".", 1)[-1] for row in layers]
             entry["extras"] = [extra("adapter")] * ("adapter" in kinds)
             entry["unseen"] = [*UNSEEN, *["vision"] * ("projector" in kinds)]
@@ -309,9 +324,9 @@ def basalt_parts(path: Path) -> tuple[list[dict], dict | None, bool]:
         return sources, table, sees
 
 
-def folder_templates(folder: Path) -> dict[str, str]:
-    """The template of a model in Hugging Face format, which keeps it loose or inside a JSON."""
-    found = {path.stem.replace("chat_template", ""): path.read_text("utf-8", "replace")
+def folder_templates(folder: Path) -> dict[str, tuple[str, str]]:
+    """The templates of a model in Hugging Face format, which keeps them loose or inside a JSON: each text and its file."""
+    found = {path.stem.replace("chat_template", ""): (path.read_text("utf-8", "replace"), path.relative_to(folder).as_posix())
              for path in [*folder.glob("chat_template*.jinja"), *folder.glob("additional_chat_templates/*.jinja")]
              if path.stat().st_size <= MAX_JSON}
     for name in ("chat_template.json", "processor_config.json", "tokenizer_config.json"):
@@ -324,8 +339,8 @@ def folder_templates(folder: Path) -> dict[str, str]:
             else:
                 rows = {str(row.get("name")): row.get("template") for row in value or () if isinstance(row, dict)} if isinstance(value, list) else {}
             for key, text in rows.items():
-                if isinstance(text, str) and text not in found.values():
-                    found[f"{key} {name}".strip() if key in found else key] = text
+                if isinstance(text, str) and text not in (other for other, _file in found.values()):
+                    found[f"{key} {name}".strip() if key in found else key] = text, name
     return found
 
 
@@ -348,8 +363,9 @@ def folder_extras(folder: Path) -> tuple[list[dict], bool]:
     found = [extra("adapter", path.name) for path in sorted(folder.glob("adapter_model*"))]
     found += [extra("code", path.name) for path in sorted(folder.glob("*.py"))]
     found += [extra("pickle", path.name) for path in sorted(folder.iterdir()) if is_pickle(path)]
-    for config in configs:  # "author/model--file.Class" is code of another repository. A tokenizer gives a list of classes.
-        for value in (config.get("auto_map") or {}).values():
+    for config in configs:  # "author/model--file.Class" is code of another repository. A tokenizer gives a list of classes, and an old one only that.
+        listed = config.get("auto_map")
+        for value in listed.values() if isinstance(listed, dict) else [listed]:
             for row in value if isinstance(value, list) else [value]:
                 if isinstance(row, str) and "--" in row and extra("remote_code", row.split("--")[0]) not in found:
                     found.append(extra("remote_code", row.split("--")[0]))
@@ -365,9 +381,8 @@ def of_a_folder(path: Path) -> bool:
 
 def folder_name(folder: Path) -> str:
     """The name of the model of a folder. The Hugging Face cache stores it as models--author--model."""
-    cached = next((part for part in folder.parts if part.startswith("models--")), None)
-    if cached:
-        return cached[8:].replace("--", "/")
+    if repository := cached(folder):
+        return repository
     return f"{folder.parent.name}/{folder.name}" if folder.name.startswith("tokenizer") else folder.name
 
 
@@ -393,18 +408,20 @@ def loose_models(place: str, root: Path, stopped, told=lambda part: None) -> lis
                 if not gguf_header.is_chat_model(values):
                     beside.append((path, gguf_header.companion(values)))
                     continue  # A part of another model, such as its vision: it does not chat.
-                entry["sources"], entry["vocabulary"] = header_templates(path, values), vocabulary.of_header(values, str(path))
+                entry["sources"], entry["vocabularies"] = header_templates(path, values), [vocabulary.of_header(values, str(path))]
                 entry["provider"] = entry["provider"] or provider_of_header(values)
                 entry["repositories"] = repositories_of_header(values) + entry["repositories"]
             elif kind == ".basalt":
-                entry["sources"], entry["vocabulary"], sees = basalt_parts(path)
+                entry["sources"], table, sees = basalt_parts(path)
+                entry["vocabularies"] = [table]
                 entry["unseen"] += ["vision"] * sees
             elif in_folder:
                 if path.parent in folders:
                     continue
                 folders.add(path.parent)
                 entry.update(name=folder_name(path.parent), size=None, path=str(path.parent))
-                entry["sources"], entry["vocabulary"] = model_templates(folder_templates(path.parent), path.parent), vocabulary.of_folder(path.parent)
+                entry["sources"] = [row for variant, (text, file) in folder_templates(path.parent).items() for row in model_templates({variant: text}, path.parent / file)]
+                entry["vocabularies"] = [vocabulary.of_folder(path.parent)]
                 entry["extras"], sees = folder_extras(path.parent)
                 entry["unseen"] += ["vision"] * sees
                 if not entry["sources"] and not single and all(row["code"] == "pickle" for row in entry["extras"]):

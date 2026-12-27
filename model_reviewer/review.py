@@ -1,7 +1,7 @@
 """The whole review, and what each of its views says. The window and the plain text show these same lines."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 import json
 import os
 from pathlib import Path
@@ -76,7 +76,18 @@ class Review:
         if rows:
             self.step(stage, 0, done=0, count=len(rows))
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            return list(pool.map(one, rows))
+            jobs, results = [pool.submit(one, row) for row in rows], []
+            try:
+                for job in jobs:
+                    while wait([job], timeout=0.5).not_done:  # On Windows, a wait without an end does not notice Ctrl+C.
+                        pass
+                    results.append(job.result())
+            except BaseException:  # Those that are running are told to stop, because leaving waits for them.
+                self.stop()
+                for job in jobs:
+                    job.cancel()
+                raise
+            return results
 
     def run(self) -> "Review":
         begun = time.monotonic()
@@ -115,20 +126,24 @@ class Review:
 
     @staticmethod
     def _compare(found: list[dict], tables: tuple[dict, ...]) -> None:
-        """The vocabulary of each model against the official ones. Many models share the same."""
+        """The vocabularies of each model against the official ones. Many models share the same."""
         done = {}
         for entry in found if tables else ():
-            if own := entry.get("vocabulary"):
+            rows = []
+            for own in filter(None, entry.get("vocabularies") or ()):
                 key = own["tokens"], own["merges"]
                 if key not in done:
                     done[key] = vocabulary.compare(own, tables)
-                entry["table"] = {**done[key], "origin": own["origin"]}
+                rows.append({**done[key], "origin": own["origin"]})
+            if rows:  # A model of Ollama can bring several: the worst one is told.
+                entry["table"] = max(rows, key=lambda row: (row["changed"], not row["reference"], row["added"]))
+                entry["compared"] = all(row["reference"] for row in rows)
 
     def _search(self, found: list[dict], known: tuple[dict, ...]) -> tuple[tuple[dict, ...], tuple[dict, ...]]:
         """The references on Hugging Face for the models whose template or vocabulary is none of those it brings."""
         same = {analysis.comparable(row["text"]) for row in known}
         wanting = [entry for entry in found if "error" not in entry and (
-            (entry.get("vocabulary") and (not entry["table"]["reference"] or entry["table"]["changed"]))
+            ("table" in entry and (not entry["compared"] or entry["table"]["changed"]))
             or any(source["engine"] == "jinja" and analysis.comparable(source["text"]) not in same for source in entry["sources"]))]
         asked = [entry for entry in wanting if entry.get("repositories") or entry.get("search")]
         for entry in wanting:
@@ -141,8 +156,9 @@ class Review:
             rows += more
         for row in sorted(rows, key=lambda row: (not row["official"], row["guess"], row["id"])):  # Of two equal ones, the maker's.
             about = {key: row[key] for key in ("publisher", "family", "date", "official", "guess")}
-            for name, text in row["templates"].items():
-                templates.setdefault(text, {**about, "id": f"{row['id']} {name}".strip(), "file": row["id"], "source": row["template_source"], "text": text,
+            for name, own in row["templates"].items():
+                text = own["text"]
+                templates.setdefault(text, {**about, "id": f"{row['id']} {name}".strip(), "file": row["id"], "source": own["source"], "text": text,
                                             "sha": analysis.digest(text), "engine": "jinja", "words": frozenset(analysis.words_in(text))})
             if row["tokens"]:
                 tables.setdefault(row["tokens"], {**about, "id": row["id"], "source": row["table_source"], "merges": row["merges"], "tokens": row["tokens"].encode().split(b"\0")})
@@ -162,10 +178,10 @@ class Review:
         pieces.sort(key=lambda piece: not piece["active"])
         worst = max(pieces, key=lambda piece: analysis.STATES.index(piece["state"]))
         model.update(state=worst["state"], reason=analysis.reason(worst), pieces=pieces, traits=analysis.traits(pieces))
-        if (table := model["vocabulary"]) and table["reference"]:
+        if entry.get("compared"):
             model["unseen"] = [code for code in model["unseen"] if code != "vocabulary"]
-            if table["changed"] and analysis.STATES.index(model["state"]) < analysis.STATES.index("different"):
-                model.update(state="different", reason={"code": "vocabulary", "count": table["changed"]})
+        if (table := model["vocabulary"]) and table["changed"] and analysis.STATES.index(model["state"]) < analysis.STATES.index("different"):
+            model.update(state="different", reason={"code": "vocabulary", "count": table["changed"], "name": table["publisher"]})
         return model
 
     def suspicious(self) -> int:
@@ -252,7 +268,7 @@ def _text(text: str, words: Words, style: str = "") -> list[Line]:
     return shown + [Line(words("cut"), "dim")] * (len(text) > MAX_SHOWN)
 
 
-def _problems(model: dict, words: Words) -> list[tuple[str, str]]:
+def _problems(review: Review, model: dict, words: Words) -> list[tuple[str, str]]:
     """What is wrong with a model, with the text that shows it."""
     rows, places = [], {}
     for piece in model["pieces"]:
@@ -263,10 +279,10 @@ def _problems(model: dict, words: Words) -> list[tuple[str, str]]:
         rows += [(words("signal_" + code) + (f", {where}" if where else ""), "bad") for code in codes] + [("  " + safe(text), "mark")]
     table = model["vocabulary"]
     if table and table["changed"]:
-        rows.append((words("reason_vocabulary", count=table["changed"]), "bad"))
+        rows.append((words("reason_vocabulary", count=table["changed"], name=table["publisher"]), "bad"))
     if not rows and model["state"] in ("different", "unreadable"):
-        own = model["state"] == "unreadable" or model["reason"]["code"] == "own_instructions"
-        rows.append((words.reason(model) if own else words("problem_different"), "bad" if model["state"] == "unreadable" else "mark"))
+        reference = next((review.known[piece["reference"]] for piece in model["pieces"] if piece["state"] == "different" and piece["reference"]), None)
+        rows.append((words("problem_different", name=reference["publisher"]) if reference else words.reason(model), "bad" if model["state"] == "unreadable" else "mark"))
     return rows or [(words("problem_none"), "good")]
 
 
@@ -292,16 +308,13 @@ def _compared(review: Review, piece: dict, words: Words) -> tuple[str, str]:
     return words("same_as" if fine else "unlike", reference=words.reference(reference)), "good" if fine else "mark"
 
 
-def _entries(review: Review, table: dict | None, words: Words) -> list[tuple[str, str]]:
-    """How the vocabulary compares with the official one."""
-    if not table:
-        return []
+def _entries(table: dict, words: Words) -> tuple[str, str]:
+    """How the vocabulary compares with the published one, in one sentence."""
     if not table["reference"]:
-        return [(words("no_vocabulary"), "")]
-    reference = review.tables[table["reference"]]
+        return words("no_vocabulary"), ""
     if table["changed"]:
-        return [(words("entries_changed", count=table["changed"]), "bad")]
-    return [(words("same_entries" if reference.get("official", True) else "same_known", count=table["size"], **({} if reference.get("official", True) else {"name": reference["publisher"]})), "good")]
+        return words("entries_changed", count=table["changed"], name=table["publisher"]), "bad"
+    return words("same_entries", count=table["same"], name=table["publisher"]), "good"
 
 
 def card(review: Review, model: dict, words: Words) -> list[Line]:
@@ -318,12 +331,13 @@ def card(review: Review, model: dict, words: Words) -> list[Line]:
     alone = any(piece["active"] and piece["engine"] == "jinja" and not piece["reference"] for piece in model["pieces"]) or "vocabulary" in model["unseen"]
     if model["note"] and alone:
         notes.append((words("note_" + model["note"]["code"], name=safe(model["note"]["name"])), ""))
-    who = model["provider"]
+    who, table = model["provider"], model["vocabulary"]
+    entries = [_entries(table, words)] + [(words("entries_added", count=table["added"]), "mark")] * bool(table["added"]) if table else []
     return [
         *_card([("field_provider", [(words("provider_" + who["source"], name=safe(who["name"])) if who else words("provider_unknown"), "")]),
-                ("field_problem", _problems(model, words)), ("field_diagnosis", [(_diagnosis(model, words), "")]), ("field_adds", list(dict.fromkeys(adds)))], words),
+                ("field_problem", _problems(review, model, words)), ("field_diagnosis", [(_diagnosis(model, words), "")]), ("field_adds", list(dict.fromkeys(adds)))], words),
         BLANK,
-        *_card([("field_template", templates), ("field_vocabulary", _entries(review, model["vocabulary"], words)),
+        *_card([("field_template", templates), ("field_vocabulary", entries),
                 ("field_notes", notes), ("field_extras", extras),
                 ("field_unseen", [(words("unseen_" + code), "") for code in model["unseen"]] if model["pieces"] else [])], words),
         *[BLANK] * bool(model["pieces"]),
@@ -333,8 +347,9 @@ def card(review: Review, model: dict, words: Words) -> list[Line]:
 
 def _sources(reference: dict | None, origin: str, words: Words) -> list[tuple]:
     """The two sides of a comparison: what was published and what was read here."""
-    official = [("field_official", [(words.reference(reference), "")]), ("field_published", [(reference["source"], "dim")])] if reference else []
-    return [*official, ("field_read", [(safe(origin), "dim")])]
+    published = [("field_official" if reference.get("official", True) else "field_known", [(words.reference(reference), "")]),
+                 ("field_published", [(reference["source"], "dim")])] if reference else []
+    return [*published, ("field_read", [(safe(origin), "dim")])]
 
 
 def _vocabulary(review: Review, table: dict, words: Words) -> list[Line]:
@@ -343,7 +358,7 @@ def _vocabulary(review: Review, table: dict, words: Words) -> list[Line]:
     rows += [(words("cut"), "dim")] * (table["changed"] > len(table["rows"]))
     more = [(f"{table['added']}: " + ", ".join(f"“{safe(name)}”" for name in table["names"]), "mark")] * bool(table["added"])
     return [Line(words("vocabulary"), "title"), *_card([
-        ("field_result", _entries(review, table, words)), ("field_changes", rows), ("field_adds", more),
+        ("field_result", [_entries(table, words)]), ("field_changes", rows), ("field_adds", more),
         ("field_notes", [(words("other_merges"), "")] * (table["same_merges"] is False)),
         *_sources(review.tables.get(table["reference"]), table["origin"], words)], words)]
 

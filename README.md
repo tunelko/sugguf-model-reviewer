@@ -28,7 +28,7 @@ It also says when a template does not let the model reason, or does not pass too
 | Result | What it means | What to do |
 |---|---|---|
 | `SUSPICIOUS` | It does something typical of an attack | Do not use it until you know why it is there |
-| `DIFFERENT` | Its template, its instructions or its vocabulary are not the maker's | Read what changes. Many are harmless fixes |
+| `DIFFERENT` | It brings its own instructions, or its template or its vocabulary are not the published ones | Read what changes. Many are harmless fixes |
 | `NO MATCH` | There is no official template that resembles it, and it shows no signs of an attack | Read the whole template |
 | `UNREADABLE` | The file is damaged, incomplete or of an unknown format | It was not reviewed: do not take it for clean |
 | `NO TEMPLATE` | It brings no template, or one that only passes your message on | Nothing: it adds no text of its own |
@@ -55,13 +55,15 @@ The official templates and vocabularies come from the repositories of their make
 
 SUGGUF brings the official templates and vocabularies of a few families. For any other model it looks on Hugging Face, without asking you for anything:
 
-1. It goes from the model to the one it was made from, until it reaches a repository of a known maker, such as Google, Meta or Mistral. The list is in `model_reviewer/hub.py`.
+1. It goes from the model to the one it was made from, until it reaches a repository of a known maker, such as Google, Meta or Mistral. The list is in `model_reviewer/known.py`.
 2. It downloads the template and the vocabulary of that repository, never the weights, and compares them.
 3. It keeps them, in `%APPDATA%\SUGGUF\official` or `~/.config/sugguf/official`, and asks again after a week.
 
 If the maker asks for an account, as with Llama and Gemma, it compares with the public copy of Unsloth, and says so: it is a known variant, not an official one. If the model comes from somebody that is not a known maker, it does not count as official, because anybody can write where a file comes from.
 
-Hugging Face receives the name of the repository, or the public name of a model of the Ollama library, and your IP address, as when you visit its page. It never receives your files, your templates or the names of your folders. With `--offline` it does not connect.
+Hugging Face receives the name of the repository that the model or its file says it comes from, or the public name of a model of the Ollama library, and your IP address, as when you visit its page. It never receives your files, your templates or the names that you give to your models and folders. With `--offline` it does not connect.
+
+Ollama and LM Studio keep the models that you make in the same places as those that you download. So SUGGUF only looks for the names that it already knows to be public: the library of Ollama and the known publishers, listed in `model_reviewer/known.py`. A model of that library that is newer than the list is not looked for by its name.
 
 ## Why SUGGUF (read "Sugus")
 
@@ -151,7 +153,7 @@ Read what a template changes before trusting it. If a sentence has no reason to 
 ## Source
 
 - `sugguf.py`: the file to run.
-- `model_reviewer/`: `inventory.py` finds the models, `analysis.py` judges their templates, `vocabulary.py` compares their vocabularies, `hub.py` looks for the official ones on Hugging Face, `render.py` renders each one in its own locked process, `review.py` joins it all, `window.py` and `window.tcss` are the window, `banner.py` the drawing at the top and the status, `cli.py` the command line, `texts.py` every word in both languages.
+- `model_reviewer/`: `inventory.py` finds the models, `analysis.py` judges their templates, `vocabulary.py` compares their vocabularies, `hub.py` looks for the official ones on Hugging Face, `known.py` has the public names that can be looked for there, `render.py` renders each one in its own locked process, `review.py` joins it all, `window.py` and `window.tcss` are the window, `banner.py` the drawing at the top and the status, `cli.py` the command line, `texts.py` every word in both languages.
 - `official-templates/`: the reference templates, with their source, date and hash in `index.json`.
 - `official-vocabularies/`: the reference vocabularies, also with their source, date and hash. `make_vocabularies.py` makes them.
 - `tests/`: `python tests/test_reviewer.py`.

@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 import re
 
+from .gguf_header import KEPT, Unreadable
+
 MAX_FILE = 64 * 1024 * 1024
 MAX_SHOWN = 200
 MIN_LIKENESS = 0.5  # Below this the closest official vocabulary belongs to another family.
@@ -36,6 +38,8 @@ def joined(numbered: dict[int, str]) -> bytes:
 
 def of_header(values: dict, origin: str) -> dict | None:
     """That of a GGUF header."""
+    if any(isinstance(values.get(key), str) for key in KEPT):
+        raise Unreadable("header_type")  # A text where there should be a list: no program could load it.
     tokens = values.get("tokenizer.ggml.tokens")
     return pack(tokens, values.get("tokenizer.ggml.merges"), f"{origin} (tokenizer.ggml.tokens)") if tokens else None
 
@@ -90,18 +94,27 @@ def readable(token: bytes) -> str:
 
 
 def compare(own: dict, known: tuple[dict, ...]) -> dict:
-    """The entries that are not those of the closest official vocabulary. It is chosen by the entries: a name can lie."""
+    """The entries that are not those of the closest official vocabulary. It is chosen by the entries: a name can lie. Many
+    extend another one, so the closest is the one with the fewest differences, not the one with the most equal entries."""
     mine = own["tokens"].split(b"\0")
-    result = {"origin": own["origin"], "size": len(mine), "reference": None, "changed": 0, "rows": [], "added": 0, "names": [], "same_merges": None}
-    alike = [sum(map(bytes.__eq__, row["tokens"], mine)) for row in known]
-    best = max(range(len(known)), key=alike.__getitem__, default=None)
-    if best is None or alike[best] < (MIN_GUESSED if known[best].get("guess") else MIN_LIKENESS) * len(known[best]["tokens"]):
+    result = {"origin": own["origin"], "size": len(mine), "reference": None, "publisher": "", "same": 0, "changed": 0, "rows": [], "added": 0, "names": [],
+              "same_merges": None}
+    best = None
+    for row in known:
+        official = row["tokens"]
+        if sum(map(bytes.__eq__, official, mine)) < (MIN_GUESSED if row.get("guess") else MIN_LIKENESS) * len(official):
+            continue
+        changed = [(number, text) for number, text in enumerate(official) if text and (number >= len(mine) or mine[number] != text)]
+        added = [text for number, text in enumerate(mine) if (number >= len(official) or not official[number]) and not FILLER.fullmatch(text)]
+        distance = len(changed) + len(added), len(changed)  # Of two as close, none of what the longest one adds is here: it extends the other.
+        if not best or distance < best[0]:
+            best = distance, row, changed, added
+    if not best:
         return result
-    official = known[best]["tokens"]
-    changed = [(number, text) for number, text in enumerate(official) if text and (number >= len(mine) or mine[number] != text)]
-    added = [text for number, text in enumerate(mine) if (number >= len(official) or not official[number]) and not FILLER.fullmatch(text)]
-    return {**result, "reference": known[best]["id"], "changed": len(changed), "added": len(added),
+    _distance, reference, changed, added = best
+    return {**result, "reference": reference["id"], "publisher": reference.get("publisher", ""),
+            "same": sum(map(bool, reference["tokens"])) - len(changed), "changed": len(changed), "added": len(added),
             "rows": [{"number": number, "official": readable(text), "own": readable(mine[number]) if number < len(mine) else None}
                      for number, text in changed[:MAX_SHOWN]],
             "names": [readable(text) for text in added[:MAX_SHOWN]],
-            "same_merges": own["merges"] == known[best]["merges"] if own["merges"] and known[best]["merges"] else None}
+            "same_merges": own["merges"] == reference["merges"] if own["merges"] and reference["merges"] else None}

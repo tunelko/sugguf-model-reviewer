@@ -8,6 +8,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -20,17 +21,15 @@ import urllib.parse
 import urllib.request
 
 from . import NAME, __version__, inventory, settings, vocabulary
+from .known import MAKERS
 
 SITE = "https://huggingface.co"
 REPOSITORY = re.compile(r"[\w-][\w.-]*/[\w-][\w.-]*")
-MAKERS = {name.lower() for name in """Qwen deepseek-ai meta-llama google mistralai microsoft nvidia openai ibm-granite zai-org THUDM moonshotai
-thinkingmachines tiiuae HuggingFaceTB allenai CohereLabs CohereForAI internlm baidu tencent ByteDance-Seed MiniMaxAI stabilityai 01-ai LiquidAI ai21labs
-upstage LGAI-EXAONE bigcode apple xai-org stepfun-ai XiaomiMiMo inclusionAI openbmb ServiceNow-AI NousResearch arcee-ai kakaocorp naver-hyperclovax
-databricks Snowflake Salesforce EleutherAI utter-project swiss-ai BSC-LT""".split()}
 MIRROR = "unsloth"  # Publishes, for everybody, the models whose makers ask for an account. It counts as a known variant.
 WANTED = ("chat_template.jinja", "chat_template.json", "tokenizer_config.json", "tokenizer.json", "vocab.json", "merges.txt", "tiktoken.model")
 WEEK, DAY = 7 * 86400, 86400
 MAX_STEPS = 5
+PART = 256 << 10  # What is downloaded at a time: between one and the next it can be stopped.
 
 
 class Missing(Exception):
@@ -41,18 +40,25 @@ class NoConnection(Exception):
     """Hugging Face does not answer."""
 
 
-def fetch(path: str, limit: int = 4 << 20) -> bytes:
-    request = urllib.request.Request(SITE + path, headers={"User-Agent": f"{NAME.lower()}/{__version__}"})
+def fetch(path: str, limit: int = 4 << 20, stopped=lambda: False) -> bytes:
+    request, data = urllib.request.Request(SITE + path, headers={"User-Agent": f"{NAME.lower()}/{__version__}"}), bytearray()
     try:
+        if stopped():
+            raise inventory.Stopped
         with urllib.request.urlopen(request, timeout=15) as answer:
-            data = answer.read(limit + 1)
+            while len(data) <= limit and (part := answer.read(min(PART, limit + 1 - len(data)))):
+                data += part
+                if stopped():
+                    raise inventory.Stopped
+            if len(data) <= limit and answer.length:  # What was left to come. Half a template would look like a changed one.
+                raise NoConnection(path)
     except urllib.error.HTTPError as exc:
         raise (Missing if exc.code in (401, 403, 404, 451) else NoConnection)(path) from None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         raise NoConnection(str(exc)) from None
     if len(data) > limit:
         raise Missing(path)
-    return data
+    return bytes(data)
 
 
 class Hub:
@@ -105,7 +111,7 @@ class Hub:
     def about(self, repository: str) -> dict | None:
         """The version of a repository, what it was made from and its files."""
         def ask() -> dict:
-            row = json.loads(fetch(f"/api/models/{repository}"))
+            row = json.loads(fetch(f"/api/models/{repository}", stopped=self.stopped))
             base = (row.get("cardData") or {}).get("base_model") or []
             files = {}
             for name in sorted((file["rfilename"] for file in row.get("siblings") or ()), key=lambda name: (name.count("/"), name)):
@@ -134,7 +140,7 @@ class Hub:
         """The repositories of known makers with that name. For the models of the Ollama library, which do not say where they come from."""
         def ask() -> list[str]:
             query = urllib.parse.urlencode({"search": words, "sort": "downloads", "limit": 100})
-            return [row["id"] for row in json.loads(fetch("/api/models?" + query))]
+            return [row["id"] for row in json.loads(fetch("/api/models?" + query, stopped=self.stopped))]
         return [name for name in self.once("search " + words, ask) or () if name.split("/")[0].lower() in MAKERS][:3]
 
     def reference(self, about: dict) -> dict | None:
@@ -145,18 +151,20 @@ class Hub:
             with tempfile.TemporaryDirectory() as temporary:
                 folder = Path(temporary)
                 with ThreadPoolExecutor(max_workers=4) as pool:
-                    for name, data in zip(names, pool.map(lambda name: fetch(f"/{about['id']}/resolve/{about['version']}/{files[name]}", vocabulary.MAX_FILE), names)):
+                    parts = pool.map(lambda name: fetch(f"/{about['id']}/resolve/{about['version']}/{files[name]}", vocabulary.MAX_FILE, self.stopped), names)
+                    for name, data in zip(names, parts):
                         (folder / name).write_bytes(data)
                 try:
                     templates, table = inventory.folder_templates(folder), vocabulary.of_folder(folder)
                 except (ValueError, KeyError, TypeError, AttributeError):
                     raise Missing(about["id"]) from None
-            def address(*options: str) -> str:
-                return f"{SITE}/{about['id']}/resolve/{about['version']}/" + next((files[name] for name in options if name in files), "")
-            return {"templates": templates, "template_source": address("chat_template.jinja", "chat_template.json", "tokenizer_config.json"),
+
+            def address(name: str) -> str:
+                return f"{SITE}/{about['id']}/resolve/{about['version']}/{files[name]}"
+            return {"templates": {variant: {"text": text, "source": address(file)} for variant, (text, file) in templates.items()},
                     "tokens": table["tokens"].decode("utf-8", "replace") if table else "", "merges": table["merges"] if table else None,
                     "table_source": address(Path(table["origin"]).name) if table else ""}
-        found = None if about["account"] else self.once(f"files {about['id']} {about['version']}", ask)
+        found = None if about["account"] else self.once(f"references {about['id']} {about['version']}", ask)
         if found:
             maker = about["id"].split("/")[0]
             return {**found, "id": about["id"], "publisher": maker if maker != MIRROR else "Unsloth", "family": about["id"].split("/")[1],
@@ -166,20 +174,28 @@ class Hub:
 
     # --- Models -------------------------------------------------------------------------------------------------------
     def lookup(self, entry: dict) -> tuple[list[dict], dict | None]:
-        """The references for a model and, if there are none, why: a code of texts.py and the repository."""
-        note = {"code": "maker", "name": next(iter(entry.get("repositories") or entry.get("search") or ()), "")}
+        """The references for a model and, if there are none, why: a code of texts.py and the repository. A repository may
+        have only the vocabulary, or only the template: then it goes on with the next one."""
+        rows, note = [], {"code": "maker", "name": next(iter(entry.get("repositories") or entry.get("search") or ()), "")}
+
+        def complete() -> bool:
+            return any(row["templates"] for row in rows) and any(row["tokens"] for row in rows)
+
         try:
             for repository in entry.get("repositories") or ():
+                if complete():
+                    break
                 about, last = self.maker_of(repository)
                 note = {"code": "account" if about else "maker", "name": last}
                 if about and (found := self.reference(about)):
-                    return [{**found, "guess": False}], None
+                    rows.append({**found, "guess": False})
             for words in entry.get("search") or ():
-                rows = [found for name in self.search(words) if (about := self.about(name)) and about["files"] and (found := self.reference(about))]
-                if rows:
-                    return [{**row, "guess": True} for row in rows], None
+                if complete():
+                    break
+                rows += [{**found, "guess": True} for name in self.search(words)
+                         if (about := self.about(name)) and about["files"] and (found := self.reference(about))]
         except NoConnection:
-            return [], {"code": "connection", "name": ""}
+            return rows, {"code": "connection", "name": ""}
         except (ValueError, KeyError, TypeError, AttributeError):  # An answer that makes no sense.
             pass
-        return [], note
+        return rows, None if rows else note

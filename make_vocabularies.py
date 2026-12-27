@@ -57,7 +57,7 @@ def main() -> None:
                      "files": [file for _, files in found for file in files], "sha256": hashlib.sha256(tokens).hexdigest(), "merges": merges})
         print(f"{family}: {len(tokens.split(bytes(1)))} entries")
     index = {"downloaded": date.today().isoformat(), "vocabularies": rows}
-    (TARGET / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=1) + "\n", "utf-8", newline="\n")
+    (TARGET / "index.json").write_bytes((json.dumps(index, ensure_ascii=False, indent=1) + "\n").encode())
 
 
 if __name__ == "__main__":
