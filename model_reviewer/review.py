@@ -110,6 +110,8 @@ class Review:
             rows.append(words("none_suspicious") if not bad else words("suspicious_one" if bad == 1 else "suspicious_many", count=bad))
         if left:
             rows.append(words("unfinished_one" if left == 1 else "unfinished", count=left))
+        if paths := len(self.problems):
+            rows.append(words("incomplete_one" if paths == 1 else "incomplete", count=paths))
         return " ".join(rows)
 
     def as_json(self) -> dict:

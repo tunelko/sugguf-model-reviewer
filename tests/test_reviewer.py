@@ -255,6 +255,14 @@ class Reviewer(Temporary):
                 self.assertEqual("None is suspicious" in out, good in paths)
                 self.assertEqual(json.loads(self.run_it(*paths, "--json", "-", code=code)[0])["complete"], code == 0)
         from model_reviewer import review
+        from model_reviewer.texts import Words
+        for count, language, told in ((0, "en", ""), (1, "en", "Incomplete review: 1 path not reviewed."), (2, "en", "Incomplete review: 2 paths not reviewed."),
+                                      (1, "es", "Revisión incompleta: 1 ruta sin revisar."), (2, "es", "Revisión incompleta: 2 rutas sin revisar.")):
+            with self.subTest(missing=count, language=language):
+                found = review.Review([str(good), *(str(self.folder / f"missing{n}") for n in range(count))], False, True, lambda *_, **__: None)
+                found.run()
+                summary = found.summary(Words(language))
+                self.assertTrue(summary.endswith(told) and ("ncompl" in summary) == bool(told), summary)
         found = review.Review([str(good)], False, True, lambda *_, **__: None)
         gguf(good, OFFICIAL + "{#- Changed -#}")
         with mock.patch.object(render.Renderer, "render", lambda _self, _text, cases: {name: {"error": "not_isolated"} for name in cases}):
