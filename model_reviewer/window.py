@@ -20,7 +20,7 @@ from textual.widgets import Button, DirectoryTree, Input, OptionList, RichLog, S
 from textual.widgets.option_list import Option
 
 from . import NAME, __version__, settings
-from .banner import SCENES, Banner, Scene, Status
+from .banner import SCENES, Banner, Scene, Status, span
 from .frame import Frame, FramedBox, FramedList, FramedLog
 from .intro import Intro
 from .inventory import Stopped, can_be_chosen, searched
@@ -183,7 +183,7 @@ class FoldersScreen(ModalScreen):
 
 class Window(App):
     CSS = pkgutil.get_data("model_reviewer", "window.tcss").decode()  # It works from inside the .pyz in every version of Python.
-    WIDE = 116  # From here on the drawing, and the four tabs beside the list, fit.
+    WIDE = 116  # From here on the four tabs fit beside the list.
     HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (WIDE, "-wide")]
     VERTICAL_BREAKPOINTS = [(0, "-short"), (36, "-tall")]
     ENABLE_COMMAND_PALETTE = False
@@ -246,7 +246,7 @@ class Window(App):
         self.action_scan()
         if self.intro and self.animation_level != "none" and self.size.width >= 80 and self.size.height >= 20:
             lines = [f"{NAME} {__version__}", *self.words("boot").split("\n")]
-            self.push_screen(Intro(self.scene, lines, self.words("scene_" + self.scene.key), self.banner_row), self.seen)
+            self.push_screen(Intro(self.scene, lines, self.words("scene_" + self.scene.key), self.banner_place), self.seen)
 
     def seen(self, _answer) -> None:
         """After the intro. The worm came out and the first sparkle was given below it, so they do it again."""
@@ -266,9 +266,10 @@ class Window(App):
     def on_descendant_focus(self, event) -> None:
         self.light(event.widget)
 
-    def banner_row(self, wide: int, high: int) -> int | None:
-        """The row where the banner is, or None if there is no room for it."""
-        return None if wide < self.WIDE or high < 30 else int(high >= self.VERTICAL_BREAKPOINTS[1][0])
+    def banner_place(self, wide: int, high: int) -> tuple[int, int] | None:
+        """The columns of the banner, which are those of the list below it, and its row. None if there is no room for it."""
+        room = min(64, wide - 4 - 70, (wide - 4) * 2 // 5)  # As window.tcss shares them out.
+        return None if wide < self.WIDE or room < 2 * span()[0] or high < 30 else (room, int(high >= self.VERTICAL_BREAKPOINTS[1][0]))
 
     def label(self) -> None:
         """Every fixed text, in the current language. The only place that sets them."""
@@ -336,7 +337,10 @@ class Window(App):
         return Status([saying for key in ("busy", "busy_" + self.scene.key) for saying in self.words(key).split("\n")], self.scene)
 
     def on_resize(self, event) -> None:
-        self.screen_stack[0].set_class(self.banner_row(*event.size) is not None, "with-banner")
+        place = self.banner_place(*event.size)
+        self.screen_stack[0].set_class(place is not None, "with-banner")
+        if place:
+            self.screen_stack[0].query_one(Banner).fit(place[0])
         self.call_after_refresh(self.show_model)  # The text is folded to the width it has.
 
     @on(OptionList.OptionHighlighted, "#models")

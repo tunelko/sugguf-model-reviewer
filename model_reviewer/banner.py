@@ -17,23 +17,26 @@ from textual.widget import Widget
 
 from . import NAME
 
-# After Pangram Sans Rounded Extrabold. How much of each point is covered, up to 9.
+# Point by point, with nothing in between: at this size a softened edge cannot be read.
 LETTERS = {
-    "S": ("0037999996200", "0799976899950", "0999910037720", "0299999752000", "0002579999940", "0588200199991", "0999976799990", "0037999997300"),
-    "U": ("0499600000069940", "0999900000099990", "0999900000099990", "0999900000099990", "0999900000099990", "0699930000399960", "0089999779999800", "0002699999962000"),
-    "G": ("00004799999862000", "00599998789999400", "07999400000032000", "19996004666666650", "09996009999999992", "07999400000299990", "00599998789999700", "00004799999851000"),
-    "F": ("39999999994", "69998666661", "69991000000", "69996555520", "69999999940", "69991000000", "69991000000", "39960000000"),
+    "S": (".########.", "###.......", ".########.", ".......###", "###....###", ".########."),
+    "U": ("###....###", "###....###", "###....###", "###....###", "###....###", ".########."),
+    "G": (".########.", "###.......", "###..#####", "###....###", "###....###", ".########."),
+    "F": ("#########", "###......", "#######..", "###......", "###......", "###......"),
 }
-ROWS, TALL = 6, 12  # Lines of the terminal that the drawing takes, and its points: two for each line, and two for each column.
-MIDDLE, SPACING = TALL / 2, 1  # SPACING is the points between two letters.
-MARGIN, WING = 4.0, 6.6  # From the name to the neck of the sweet and from there to the end of the wrapper. In columns.
+ROWS, TALL = 4, 8  # Lines of the terminal that the drawing takes, and its points: two for each line, and two for each column.
+SPACING = 2  # Points between two letters.
+# Everything but the letters is measured in units: the drawing is HIGH units tall, whatever the points it is made of.
+HIGH = 12
+MIDDLE, SCALE = HIGH / 2, TALL / HIGH  # SCALE is the columns that a unit takes, and also the points down.
+MARGIN, WING = 3.5, 4.7  # From the name to the neck of the sweet and from there to the end of the wrapper.
 BLOCKS = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"  # By the parts that are lit: 1 and 2 the upper ones, 4 and 8 the lower ones.
 BACK, STEEL, LIGHT, CREAM = (17, 21, 29), (124, 140, 166), (244, 249, 255), (255, 246, 228)
 RED, GREEN, BLUE, ORANGE, YELLOW, PINK = (226, 62, 80), (52, 172, 116), (58, 134, 222), (238, 124, 44), (246, 196, 78), (240, 134, 170)
 LIME, ROSE, DARK = (158, 208, 76), (244, 150, 176), (26, 18, 26)
 TURNS, STEPS = 0.6, 15  # Turns of the wrapper per second, while it works, and drawings per second while something moves.
-# The way of the worm, from its hole: over the end of the wrapper, down to the ground and up with its head. In columns from the neck, and in points.
-WAY = ((-1.4, 5.4), (0.7, 3.6), (3.6, 3.1), (6.2, 6.0), (8.8, 9.3), (11.6, 9.2), (14.2, 6.9), (15.8, 5.2))
+# The way of the worm, from its hole: over the end of the wrapper, down to the ground and up with its head. From the neck, and from the top.
+WAY = ((-0.6, 5.4), (0.7, 3.6), (3.6, 3.1), (6.2, 6.0), (8.8, 9.3), (11.6, 9.2), (14.2, 6.9), (15.8, 5.2))
 HEAD, RING, APART = 3.05, 2.35, 2.7  # Half the width of its head and of its rings, and from one ring to the next.
 OUTING, PEEP = 2.4, 0.18  # Seconds that it takes to come out, and how much of it is seen when it only peeps.
 SPARKS = "·✢*✶✻✽✻✶*✢"
@@ -71,7 +74,7 @@ def eased(share: float) -> float:
 
 def within(distance: float) -> float:
     """How much of a point is covered by a shape whose edge is at that distance, which is negative inside."""
-    return min(1.0, max(0.0, 0.5 - distance / 0.8))
+    return min(1.0, max(0.0, 0.5 - distance * SCALE / 0.8))
 
 
 def lit(colour: tuple, y: float) -> tuple:
@@ -87,9 +90,9 @@ class Picture:
 
     def paint(self, left: float, right: float, shade, both: bool = True) -> None:
         """`shade` gives the colour of each point between two distances from the centre, and how much it covers. It goes on both sides, or only on the right."""
-        for step in range(max(0, int(left * 2)), min(self.wide, math.ceil(right * 2))):
+        for step in range(max(0, int(left * 2 * SCALE)), min(self.wide, math.ceil(right * 2 * SCALE))):
             for y in range(TALL):
-                colour, cover = shade((step + 0.5) / 2, y + 0.5)
+                colour, cover = shade((step + 0.5) / 2 / SCALE, (y + 0.5) / SCALE)
                 if cover > 0:
                     at = y * 2 * self.wide + self.wide
                     self.points[at + step] = mixed(self.points[at + step], colour, cover)
@@ -126,8 +129,26 @@ def mean(colours: list) -> tuple:
 
 def sizes() -> tuple[float, float]:
     """From the centre to the neck of the sweet and to the end of its wrapper."""
-    neck = (sum(len(LETTERS[letter][0]) for letter in NAME.upper()) + SPACING * (len(NAME) - 1)) / 4 + MARGIN
+    neck = (sum(len(LETTERS[letter][0]) for letter in NAME.upper()) + SPACING * (len(NAME) - 1)) / 4 / SCALE + MARGIN
     return neck, neck + WING
+
+
+def span() -> tuple[int, int]:
+    """The columns of the drawing: from its left end to the centre of the sweet, and all of them, with the worm out."""
+    neck, edge = sizes()
+    centre = math.ceil(edge * SCALE)
+    return centre, centre + math.ceil((neck + WAY[-1][0] + HEAD) * SCALE)
+
+
+def placed(room: int, line: str) -> tuple[int, int]:
+    """Where the drawing and its line begin, to be in the middle of `room` columns. What does not fit begins on the left."""
+    return max(0, room - span()[1]) // 2, max(0, room - len(line)) // 2
+
+
+def reach(room: int) -> float:
+    """How much of the worm comes out in `room` columns, up to 1: it does not go beyond them."""
+    way, limit = trail(), room - span()[0] - 0.5  # Its edge is soft, and takes a little more.
+    return max((place for place, (x, _y) in enumerate(way) if (x + HEAD) * SCALE <= limit), default=0) / (len(way) - 1)
 
 
 @lru_cache(maxsize=1)
@@ -152,7 +173,7 @@ def worm(picture: Picture, colour: tuple, turn: float, out: float) -> tuple[floa
     gone, (left, top) = out * (len(way) - 1) / 10, way[0]
 
     def hole(x: float, y: float) -> tuple:
-        distance = (math.hypot((x - left) / 2.1, (y - top) / 2.7) - min(1.0, gone / 3)) * 2.1
+        distance = (math.hypot((x - left) / 1.9, (y - top) / 2.7) - min(1.0, gone / 3)) * 1.9
         return mixed(CREAM, DARK, within(distance)), within(distance - 0.7)  # With the edge of the torn paper.
     picture.paint(left - 4, left + 4, hole, both=False)
     for ring in range(int(gone / APART), -1, -1):  # The head is the last one, over the others.
@@ -180,32 +201,33 @@ def still(scene: Scene, wide: int) -> tuple:
     def body(x: float, y: float) -> tuple:
         down = y - MIDDLE
         edge = math.hypot(max(0.0, x - neck + 5), max(0.0, abs(down) - 0.9)) - 4.8
-        colour = lit(flavour, y / TALL)
+        colour = lit(flavour, y / HIGH)
         if x > neck - MARGIN + 0.7:  # The stripe of the paper, on each end, clear of the letters.
-            colour = mixed(colour, lit(CREAM, y / TALL), eased(1.7 * math.sin((x - neck) * 2.1 + down * 0.2) - 0.1) * 0.9)
-        gloss = within(abs(y - 1.5) - 0.4) * within(x - neck + 6.5)
+            colour = mixed(colour, lit(CREAM, y / HIGH), eased(1.7 * math.sin((x - neck) * 2.1 + down * 0.2) - 0.1) * 0.9)
+        gloss = within(abs(y - 0.8) - 0.4) * within(x - neck + 6.5)
         return mixed(colour, LIGHT, gloss * 0.65), within(edge)
     picture.paint(0, neck + 1, body)
 
-    left = wide - round((neck - MARGIN) * 2)
+    left = wide - round((neck - MARGIN) * 2 * SCALE)
     for offset, down, colour in ((1, 1, deep), (0, 0, CREAM)):  # The shadow of the letters, and the letters.
         x = left + offset
         for letter in NAME.upper():
             rows = LETTERS[letter]
-            top = round(MIDDLE - len(rows) / 2) + down
+            top = (TALL - len(rows)) // 2 + down
             for y, row in enumerate(rows):
-                for column, cover in enumerate(row):
-                    if cover != "0":
+                for column, mark in enumerate(row):
+                    if mark == "#":
                         at = (top + y) * wide * 2 + x + column
-                        picture.points[at] = mixed(picture.points[at], colour, int(cover) / 9)
+                        picture.points[at] = colour
             x += len(rows[0]) + SPACING
     return tuple(picture.points)
 
 
-def sketch(scene: Scene, wide: int, turn: float, moment: int, out: float = 0.0) -> dict:
-    """The characters of the drawing, `wide` columns across, with the worm `out` up to 1. A whole number of turns looks the same as none."""
+def sketch(scene: Scene, turn: float, moment: int, out: float = 0.0) -> dict:
+    """The characters of the drawing, from its left end, with the worm `out` up to 1. A whole number of turns looks the same as none."""
+    (neck, edge), (centre, across) = sizes(), span()
+    wide = 2 * (across - centre)  # It is painted from its centre, with room for the worm on both sides. The left one is taken out at the end.
     picture = Picture(wide, list(still(scene, wide)))
-    neck, edge = sizes()
 
     def wing(x: float, y: float) -> tuple:
         """The end of the wrapper: it opens like a fan from the knot, with pleats, and its edge is cut in points."""
@@ -223,25 +245,25 @@ def sketch(scene: Scene, wide: int, turn: float, moment: int, out: float = 0.0) 
         if (column, row) in cells:
             cells[column, row] = (mark, colour, behind or mean(list(cells[column, row][1:])))
     if moment % 4 < 3:  # A star on the shine of the paper.
-        over(round(wide / 2 - neck + 6), 0, "✦✧✦"[moment % 4], (255, 255, 255))
+        over(round(wide / 2 + (6 - neck) * SCALE), 0, "✦✧✦"[moment % 4], (255, 255, 255))
     if head:  # Its face. It blinks now and then.
-        column, row = round(wide / 2 + head[0] - 0.5), int((head[1] - 0.4) // 2)
+        column, row = round(wide / 2 + head[0] * SCALE - 0.5), int((head[1] * SCALE - 0.4) // 2)
         for eye in (column - 1, column + 1):
             over(eye, row, *(("─", DARK) if moment % 8 == 6 else ("●", DARK, (255, 255, 255))))
         over(column, row + 1, "‿", DARK)
-    return cells
+    return {(column - across + 2 * centre, row): cell for (column, row), cell in cells.items()}
 
 
-def drawn(scene: Scene, wide: int, turn: float, moment: int, out: float = 0.0) -> Text:
-    """The same, ready to be shown, with a glint that goes along it on each turn."""
-    cells, text = sketch(scene, wide, turn, moment, out), Text(no_wrap=True)
+def drawn(scene: Scene, wide: int, left: int, turn: float, moment: int, out: float = 0.0) -> Text:
+    """The same, ready to be shown in `wide` columns, from the one that is said, with a glint that goes along it on each turn."""
+    cells, text, across = sketch(scene, turn, moment, out), Text(no_wrap=True), span()[1]
     for row in range(ROWS):
-        for column in range(wide):
+        for column in range(-left, wide - left):
             if (column, row) not in cells:
                 text.append(" ")
                 continue
             mark, *colours = cells[column, row]
-            shine = math.exp(-(((column + row) / wide - turn % 1 * 1.2 + 0.1) / 0.03) ** 2) * 0.55 if turn else 0.0
+            shine = math.exp(-(((column + row) / across - turn % 1 * 1.2 + 0.1) / 0.03) ** 2) * 0.55 if turn else 0.0
             text.append(mark, "%s on %s" % tuple(ink(mixed(colour, LIGHT, shine) if colour != BACK else BACK) for colour in colours))
         text.append("\n" if row < ROWS - 1 else "")
     return text
@@ -254,12 +276,19 @@ class Banner(Widget):
         super().__init__(**more)
         self.scene, self.line = scene, ""
         self.working, self.since, self.moving = False, None, None  # `since` when the wrapper turns, and the timer while something moves.
-        self.out = 0.0  # The part of the worm that is out.
+        self.out, self.room = 0.0, 0  # The part of the worm that is out, and the columns that the drawing has for it.
 
     def on_mount(self) -> None:
         self.auto_refresh = 0.5 if self.moves() else None  # The star and the eyes.
-        if not self.moves():
-            self.out = 1.0
+
+    def fit(self, room: int) -> None:
+        """The drawing goes in the middle of its first `room` columns."""
+        self.room = room
+        if self.moves():
+            self.work(self.working)
+        else:
+            self.out = reach(room)
+        self.refresh()
 
     def moves(self) -> bool:
         return self.app.animation_level != "none"
@@ -283,17 +312,17 @@ class Banner(Widget):
     def step(self) -> None:
         if self.since and not self.working and self.turn() >= self.last:  # The wrapper has finished its turn, so that it does not jump.
             self.since = None
-        goal, pace = PEEP * (time.monotonic() % 3 < 1.8) if self.working else 1.0, 1 / STEPS / OUTING
-        self.out += min(pace, max(-pace, goal - self.out))
-        if self.out >= 1 and not self.since:
+        goal, pace = PEEP * (time.monotonic() % 3 < 1.8) if self.working else reach(self.room), 1 / STEPS / OUTING
+        self.out = goal if abs(goal - self.out) <= pace else self.out + math.copysign(pace, goal - self.out)
+        if self.out == goal and not self.since and not self.working:
             self.moving.stop()
             self.moving = None
         self.refresh()
 
     def render(self) -> Text:
-        wide = self.size.width
-        drawing = drawn(self.scene, wide, self.turn(), int(time.monotonic() * 2) if self.moves() else 0, self.out)
-        return drawing.append("\n" + self.line.center(wide), ink(STEEL))
+        wide, (left, start) = self.size.width, placed(self.room, self.line)
+        drawing = drawn(self.scene, wide, left, self.turn(), int(time.monotonic() * 2) if self.moves() else 0, self.out)
+        return drawing.append("\n" + (" " * start + self.line).ljust(wide), ink(STEEL))
 
 
 class Status(Widget):

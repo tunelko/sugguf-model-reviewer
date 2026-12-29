@@ -8,13 +8,13 @@ Screen { background: #11151d; color: #d8dee9; }
 #title { width: 1fr; color: #a8d6ff; text-style: bold; }
 #language { width: 14; }
 
-/* The drawing takes the place of the title where there is room for it. It uses the whole width, so that the name stays
-   in the middle, and the language goes at the end of its last line. */
+/* The drawing takes the place of the title where there is room for it, over the middle of the list, and the language goes
+   at the end of its last line. */
 #top { layers: drawing front; }
-#banner { display: none; layer: drawing; width: 100%; height: 7; }
-.with-banner #top { height: 7; }
+#banner { display: none; layer: drawing; width: 100%; height: 5; }
+.with-banner #top { height: 5; margin: 1 2 2 2; }  /* Room between the drawing and the panes. */
 .with-banner #title { visibility: hidden; }
-.with-banner #language { margin-top: 6; }
+.with-banner #language { margin-top: 4; }
 .with-banner #banner { display: block; }
 #title, #language { layer: front; }
 
@@ -59,6 +59,7 @@ Status { width: 100%; height: 100%; padding: 0 2; content-align: center middle; 
 
 /* Short terminal: the space goes to the models. */
 .-short #top { margin: 0 2; }
+.-short.with-banner #top { margin: 0 2 1 2; }
 .-short #activity { height: 3; }
 .-short #views { margin-top: 0; }
 .-short #hint { margin-bottom: 0; }

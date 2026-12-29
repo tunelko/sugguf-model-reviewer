@@ -868,13 +868,16 @@ class TheWindow(Temporary):
                     self.assertLess(time.monotonic() - begun, 30)
                     await pilot.pause(0.05)
                 self.assertEqual(len(window.review.models), 2)
-                drawing, row = window.query_one("#banner"), window.banner_row(*size)
-                self.assertEqual(drawing.display, row is not None)
-                if row is not None:
-                    self.assertEqual((drawing.region.x, drawing.region.y), (2, row))
-                    last = intro.Film(window.scene, *size, [], drawing.line, row).at(intro.END - 0.01)
+                drawing, place = window.query_one("#banner"), window.banner_place(*size)
+                self.assertEqual(drawing.display, place is not None)
+                if place is not None:
+                    room, row = place
+                    self.assertEqual((drawing.region.x, drawing.region.y, drawing.room), (2, row, room))
+                    last = intro.Film(window.scene, *size, [], drawing.line, place).at(intro.END - 0.01)
+                    left, start = banner.placed(room, drawing.line)
                     self.assertEqual([strip.text[2:-2].rstrip() for strip in last[row:row + banner.ROWS]],
-                                     [line.rstrip() for line in banner.drawn(window.scene, size[0] - 4, 0, 0).plain.split("\n")])
+                                     [line.rstrip() for line in banner.drawn(window.scene, size[0] - 4, left, 0, 0).plain.split("\n")])
+                    self.assertEqual(last[row + banner.ROWS].text[2 + start:][:len(drawing.line)], drawing.line)
         for size, press in (((120, 30), False), ((120, 40), True), ((80, 24), True)):
             with self.subTest(size=size):
                 asyncio.run(go(size, press))
@@ -888,46 +891,75 @@ class TheWindow(Temporary):
 
     def test_each_run_has_a_scene_at_random(self):
         self.assertEqual({Window([], False, True, "en").scene for _ in range(150)}, set(banner.SCENES))
-        drawings = {str(banner.sketch(scene, 112, 0, 0)) for scene in banner.SCENES}
+        drawings = {str(banner.sketch(scene, 0, 0)) for scene in banner.SCENES}
         self.assertEqual(len(drawings), len(banner.SCENES))  # Each one has its colour.
 
-    def test_the_drawing_is_centred_and_ends_its_turn_as_it_began(self):
+    def test_the_drawing_is_even_and_ends_its_turn_as_it_began(self):
+        sweet = 2 * banner.span()[0]
         for wide in (112, 113, 200):
-            rows = banner.drawn(banner.SCENES[0], wide, 0, 0).plain.split("\n")
-            self.assertEqual([len(row) for row in rows], [wide] * banner.ROWS)
-            for row in rows:
-                drawn = [mark != " " for mark in row]
-                self.assertEqual(drawn, drawn[::-1])
-                self.assertFalse(any(drawn[:wide // 2 - int(banner.sizes()[1]) - 2]))  # There is only the sweet.
-            letters = [column for (column, _row), (_mark, colour, _behind) in banner.sketch(banner.SCENES[0], wide, 0, 0).items() if colour == banner.CREAM]
-            self.assertGreater(len(letters), 40)
-            self.assertLessEqual(abs(min(letters) - (wide - 1 - max(letters))), 1)
-        still, turned, moving = (banner.drawn(banner.SCENES[0], 112, turn, 0).plain for turn in (0, 1, 0.4))
+            for left in (0, 5):
+                rows = banner.drawn(banner.SCENES[0], wide, left, 0, 0).plain.split("\n")
+                self.assertEqual([len(row) for row in rows], [wide] * banner.ROWS)
+                for row in rows:
+                    drawn = [mark != " " for mark in row]
+                    self.assertEqual(drawn[left:left + sweet], drawn[left:left + sweet][::-1])
+                    self.assertFalse(any(drawn[:left] + drawn[left + sweet:]))  # There is only the sweet.
+                self.assertLessEqual(min(len(row) - len(row.lstrip()) for row in rows), left + 1)
+        letters = [column for (column, _row), (_mark, colour, _behind) in banner.sketch(banner.SCENES[0], 0, 0).items() if colour == banner.CREAM]
+        self.assertGreater(len(letters), 40)
+        self.assertLessEqual(abs(min(letters) - (sweet - 1 - max(letters))), 1)
+        still, turned, moving = (banner.drawn(banner.SCENES[0], 112, 0, turn, 0).plain for turn in (0, 1, 0.4))
         self.assertEqual(still, turned)
         self.assertNotEqual(still, moving)
 
     def test_every_banner_fits_and_its_line_follows_the_language(self):
         async def use(window, pilot, _settled):
             drawing = window.query_one("#banner")
-            self.assertEqual((drawing.region.width, drawing.region.x), (112, 2))
+            self.assertEqual((drawing.region.width, drawing.region.x), (116, 2))
             for language in ("en", "es"):
                 window.query_one("#language").value = language
                 await pilot.pause()
                 lines = drawing.render().plain.split("\n")
-                self.assertEqual((len(lines), {len(line) for line in lines}), (drawing.region.height, {112}))
+                self.assertEqual((len(lines), {len(line) for line in lines}), (drawing.region.height, {116}))
                 self.assertEqual(lines[-1].strip(), texts.TEXTS[language]["scene_" + window.scene.key])
                 self.assertEqual(lines[-1][-14:].strip(), "")  # The language goes there.
             language = window.query_one("#language").region
-            self.assertEqual((language.right, language.y, language.height), (114, drawing.region.bottom - 1, 1))
+            self.assertEqual((language.right, language.y, language.height), (118, drawing.region.bottom - 1, 1))
             self.assertGreaterEqual(window.query_one("#content").size.height, 8)
         for scene in banner.SCENES:
             with self.subTest(scene=scene.key):
-                self.window(use, size=(116, 30), scene=scene)  # Windows Terminal opens with 120 by 30.
+                self.window(use, size=(120, 30), scene=scene)  # That is how Windows Terminal opens.
+
+    def test_there_is_room_between_the_banner_and_the_panes(self):
+        for size, room in (((120, 30), 1), ((120, 36), 2), ((236, 61), 2)):
+            async def use(window, _pilot, _settled):
+                drawing = window.query_one("#banner").region
+                self.assertEqual((drawing.x, drawing.y), (2, window.banner_place(*size)[1]))
+                self.assertEqual(window.query_one("#panes").region.y - drawing.bottom, room)
+                self.assertGreaterEqual(window.query_one("#content").size.height, 8)
+                self.assertLessEqual(window.query_one("#nav").region.bottom, size[1])
+            with self.subTest(size=size):
+                self.window(use, size=size)
+
+    def test_the_drawing_stays_over_the_middle_of_the_list(self):
+        for wide in (120, 123, 141, 144, 163, 236):
+            async def use(window, pilot, _settled):
+                drawing, room = window.query_one("#banner"), window.query_one("#models").region.width
+                self.assertEqual(drawing.room, room)  # What banner_place says is what the window has.
+                while drawing.moving:
+                    await pilot.pause(0.05)
+                rows = drawing.render().plain.split("\n")[:banner.ROWS]
+                used = [column for row in rows for column, mark in enumerate(row) if mark != " "]
+                self.assertLess(max(used), room)  # The worm does not go over the details.
+                self.assertTrue(set("●─") & set("".join(rows)))  # Its eyes, open or closed.
+                self.assertLessEqual(abs(min(used) - (room - 1 - max(used))), 2)
+            with self.subTest(wide=wide):
+                self.window(use, size=(wide, 36))
 
     def test_a_small_terminal_has_a_plain_title(self):
         async def small(window, _pilot, _settled):
             self.assertEqual((window.query_one("#banner").display, window.query_one("#title").visible), (False, True))
-        self.window(small, size=(115, 30))
+        self.window(small, size=(119, 30))
         self.window(small, size=(120, 29))
 
     def test_the_colours_turn_while_it_works_and_then_rest(self):
@@ -952,27 +984,27 @@ class TheWindow(Temporary):
             while drawing.moving:
                 self.assertLess(time.monotonic(), limit)
                 await pilot.pause(0.1)
-            self.assertEqual((drawing.since, drawing.out, drawing.auto_refresh), (None, 1.0, 0.5))  # The worm is out, and only the star and its eyes move.
+            self.assertEqual((drawing.since, drawing.out, drawing.auto_refresh), (None, banner.reach(drawing.room), 0.5))  # The worm is out, and only the star and its eyes move.
         self.window(use)
 
     def test_the_worm_comes_out_without_covering_the_name(self):
         for scene in banner.SCENES:
-            for wide in (112, 113, 200):
-                with self.subTest(scene=scene.key, wide=wide):
-                    inside, heads = banner.sketch(scene, wide, 0, 0), []
-                    self.assertFalse([mark for mark, _colour, _behind in inside.values() if mark in "●‿"])
-                    for tenth in range(2, 11):
-                        cells = banner.sketch(scene, wide, 0, 0, tenth / 10)
-                        eyes = sorted(place for place, cell in cells.items() if cell[0] == "●")
-                        self.assertEqual((len(eyes), eyes[1][0] - eyes[0][0], eyes[0][1]), (2, 2, eyes[1][1]))
-                        heads.append(eyes[0][0])
-                        end = wide // 2 + int(banner.sizes()[0] - banner.MARGIN)  # Where the name ends.
-                        self.assertEqual({place: cell for place, cell in cells.items() if place[0] < end}, {place: cell for place, cell in inside.items() if place[0] < end})
-                        self.assertLess(max(column for column, _row in cells), wide - 5)
-                    self.assertEqual(heads, sorted(heads))
-                    self.assertGreater(heads[-1], wide / 2 + banner.sizes()[1])  # Clear of the wrapper.
-                    self.assertEqual(banner.sketch(scene, wide, 1, 0, 1.0), banner.sketch(scene, wide, 0, 0, 1.0))
-                    self.assertNotEqual(banner.sketch(scene, wide, 0.4, 0, 1.0), banner.sketch(scene, wide, 0, 0, 1.0))
+            with self.subTest(scene=scene.key):
+                inside, heads, (centre, across) = banner.sketch(scene, 0, 0), [], banner.span()
+                self.assertFalse([mark for mark, _colour, _behind in inside.values() if mark in "●‿"])
+                for tenth in range(2, 11):
+                    cells = banner.sketch(scene, 0, 0, tenth / 10)
+                    eyes = sorted(place for place, cell in cells.items() if cell[0] == "●")
+                    self.assertEqual((len(eyes), eyes[1][0] - eyes[0][0], eyes[0][1]), (2, 2, eyes[1][1]))
+                    heads.append(eyes[0][0])
+                    end = centre + int((banner.sizes()[0] - banner.MARGIN) * banner.SCALE)  # Where the name ends.
+                    self.assertEqual({place: cell for place, cell in cells.items() if place[0] < end}, {place: cell for place, cell in inside.items() if place[0] < end})
+                    self.assertTrue(all(0 <= column < across for column, _row in cells))
+                self.assertLessEqual(across, 64)  # The most that the list takes.
+                self.assertEqual(heads, sorted(heads))
+                self.assertGreater(heads[-1], centre + banner.sizes()[1] * banner.SCALE)  # Clear of the wrapper.
+                self.assertEqual(banner.sketch(scene, 1, 0, 1.0), banner.sketch(scene, 0, 0, 1.0))
+                self.assertNotEqual(banner.sketch(scene, 0.4, 0, 1.0), banner.sketch(scene, 0, 0, 1.0))
 
     def test_without_animations_the_worm_is_out_and_still(self):
         async def go():
@@ -981,7 +1013,7 @@ class TheWindow(Temporary):
             async with window.run_test(size=(120, 40)) as pilot:
                 await pilot.pause(0.2)
                 drawing = window.query_one("#banner")
-                self.assertEqual((drawing.out, drawing.moving, drawing.since, drawing.auto_refresh), (1.0, None, None, None))
+                self.assertEqual((drawing.out, drawing.moving, drawing.since, drawing.auto_refresh), (banner.reach(drawing.room), None, None, None))
                 self.assertIn("●", drawing.render().plain)
         asyncio.run(go())
 

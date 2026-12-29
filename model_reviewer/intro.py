@@ -14,7 +14,7 @@ from textual.screen import Screen
 from textual.strip import Strip
 from textual.widget import Widget
 
-from .banner import BACK, LIGHT, ROWS, STEEL, Scene, eased, mixed, sketch
+from .banner import BACK, LIGHT, ROWS, STEEL, Scene, eased, mixed, placed, sketch, span
 
 PHOSPHOR, GLASS, CASE = (128, 232, 162), (10, 29, 21), (3, 6, 5)  # What is lit, the screen when it is off, and around it.
 SIGNS = "{}%#|-+=<>[]()/*:.~$"  # Those of a template.
@@ -37,18 +37,17 @@ def coarse(colour: tuple) -> tuple:
 
 
 class Film:
-    """The whole scene as a function of time. `place` is where the banner ends: its row, or None if the window has none."""
+    """The whole scene as a function of time. `place` is where the banner ends: the columns that it has and its row, or None if the window has none."""
 
-    def __init__(self, scene: Scene, wide: int, high: int, lines: list[str], motto: str, place: int | None):
+    def __init__(self, scene: Scene, wide: int, high: int, lines: list[str], motto: str, place: tuple[int, int] | None):
         self.wide, self.high, self.lines, self.motto, self.place = wide, high, lines, motto, place
         chance = random.Random(7)
-        self.left, self.middle = 2, max(0, (high - ROWS - 1) // 2)
-        across = max(1, wide - 4)
-        cells = sketch(scene, across, 0, 0)
+        self.left, self.middle = wide // 2 - span()[0], max(0, (high - ROWS - 1) // 2)  # The banner grows in the middle of the screen.
+        cells = sketch(scene, 0, 0)
         self.cells = []  # Column, row, mark, its colour and that behind it, when it is born and a number of its own.
-        for column in range(across):
+        for column in range(2 - self.left, wide - 2 - self.left):
             for row in range(ROWS):
-                far = abs(column + 0.5 - across / 2) / (across / 2)  # From the ends to the name.
+                far = abs(column + 0.5 - span()[0]) / (wide / 2)  # From the ends to the name.
                 born = WRITTEN - 0.2 + (1 - far) * (GROWN - WRITTEN - TREMBLE) + chance.random() * 0.4
                 if (column, row) in cells:
                     self.cells.append((column, row, *cells[column, row], born, chance.randrange(1 << 16)))
@@ -114,7 +113,9 @@ class Film:
         # The banner: each part is born as a sign that trembles, then takes its shape and later its colour.
         coloured = eased((moment - GROWN) / (COLOURED - GROWN))
         moving = eased((moment - COLOURED) / (MOVED - COLOURED)) if self.place is not None else 0.0
-        top = round(self.middle + ((self.place or 0) - self.middle) * moving)
+        room, last = self.place or (0, 0)
+        top, left, start = (round(first + (end - first) * moving) for first, end in zip(
+            (self.middle, self.left, (wide - len(self.motto)) // 2), (last, *(2 + begin for begin in placed(room, self.motto)))))
         leaving = 1.0 if self.place is not None else eased((END - moment) / 0.4)
         behind = {}  # The colour behind each character of the banner, and how much of it is seen.
         for column, row, mark, colour, under, born, own in self.cells:
@@ -123,17 +124,16 @@ class Film:
                 continue
             if age < TREMBLE:
                 if mark or age < TREMBLE * 0.6:
-                    drawn[column + self.left, row + top] = (SIGNS[(own + int(moment * 16) * 7) % len(SIGNS)], PHOSPHOR, 1.0 if mark else 0.4)
+                    drawn[column + left, row + top] = (SIGNS[(own + int(moment * 16) * 7) % len(SIGNS)], PHOSPHOR, 1.0 if mark else 0.4)
             elif mark:
                 lit = max(0.0, 1 - (age - TREMBLE) / 0.5)  # What has just been lit takes a while to settle.
-                near = math.exp(-((column + self.left - star) / 5) ** 2) * 0.6 if 0 < path < 1 else 0.0
-                place = column + self.left, row + top
+                near = math.exp(-((column + left - star) / 5) ** 2) * 0.6 if 0 < path < 1 else 0.0
+                place = column + left, row + top
                 shown = [mixed(mixed(mixed(GLASS, PHOSPHOR, sum(part) / 640), part, coloured), LIGHT, max(lit * 0.5, near)) for part in (colour, under)]
                 drawn[place] = (mark, shown[0], leaving)
                 if under != BACK:
                     behind[place] = shown[1]
         written = self.motto[:max(0, int((moment - GROWN + 0.2) * 110))]
-        start = self.left + (wide - 4 - len(self.motto)) // 2
         for x, mark in enumerate(written):
             if mark != " ":
                 drawn[start + x, top + ROWS] = (mark, mixed(STEEL, PHOSPHOR, 1 - coloured), leaving)
